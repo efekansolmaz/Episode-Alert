@@ -1,0 +1,119 @@
+name: Release Docker Images (GHCR — Disabled by Default)
+
+# Public GHCR image publishing is intentionally DISABLED by default until:
+#   1. Independent Hangfire LGPLv3 compliance review is completed and signed off.
+#   2. Distinct public GHCR package names are approved (never reusing private archive names).
+#   3. The repository owner sets repository variable ENABLE_PUBLIC_GHCR_RELEASE=true
+#      and supplies confirm_release=PUBLISH_APPROVED manually.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Strict SemVer release tag (e.g. v0.2.0)"
+        required: true
+        type: string
+      confirm_release:
+        description: "Type PUBLISH_APPROVED only after LGPLv3 & package-name signoff"
+        required: true
+        default: "DISABLED"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  DOCKER_BUILD_NO_SUMMARY: "true"
+
+jobs:
+  validate-tag:
+    name: Validate SemVer Release Tag
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Validate release tag matches strict SemVer
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          SEMVER_REGEX='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?$'
+          if [[ ! "${RELEASE_TAG}" =~ ${SEMVER_REGEX} ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'. Expected strict SemVer (e.g. v0.2.0 or v0.2.0-rc.1)." >&2
+            exit 1
+          fi
+          echo "Validated SemVer release tag: ${RELEASE_TAG}"
+
+  publish:
+    name: Build & Publish ${{ matrix.name }}
+    needs: validate-tag
+    if: ${{ vars.ENABLE_PUBLIC_GHCR_RELEASE == 'true' && inputs.confirm_release == 'PUBLISH_APPROVED' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: api
+            dockerfile: infrastructure/docker/api.Dockerfile
+          - name: worker
+            dockerfile: infrastructure/docker/worker.Dockerfile
+          - name: web
+            dockerfile: apps/web/Dockerfile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          # Repo-scoped image path avoids colliding with any pre-existing packages.
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.name }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ inputs.release_tag }}
+            type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Build and push release image
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=release-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

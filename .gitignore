@@ -1,0 +1,39 @@
+# Secrets
+.env
+.env.*
+!.env.example
+!.env.prod.example
+*.pfx
+*.key
+
+# Node
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+apps/web/playwright-report/
+apps/web/test-results/
+apps/web/dev-dist/
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.trx
+publish/
+
+# IDE / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+

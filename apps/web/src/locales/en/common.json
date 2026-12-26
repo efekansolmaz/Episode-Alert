@@ -1,0 +1,122 @@
+{
+  "appName": "EpisodeAlert",
+  "tagline": "Never miss an episode again.",
+  "nav": {
+    "home": "Home",
+    "discover": "Discover",
+    "myShows": "My Shows",
+    "calendar": "Calendar",
+    "stats": "Statistics",
+    "notifications": "Notifications",
+    "settings": "Settings",
+    "signIn": "Sign in",
+    "getStarted": "Get started",
+    "signOut": "Sign out"
+  },
+  "actions": {
+    "save": "Save changes",
+    "saving": "Saving...",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "retry": "Retry",
+    "follow": "Follow",
+    "following": "Following",
+    "unfollow": "Unfollow",
+    "followShowAria": "Follow {{title}}",
+    "unfollowShowAria": "Unfollow {{title}}",
+    "followedShow": "Now following {{title}}",
+    "alreadyFollowingShow": "Already following {{title}}",
+    "unfollowedShow": "Unfollowed {{title}}",
+    "followFailed": "Could not follow this show. Please try again.",
+    "unfollowFailed": "Could not unfollow this show. Please try again.",
+    "rateLimited": "Too many requests right now. Please wait a moment and try again.",
+    "remove": "Remove",
+    "confirmRemove": "Remove from watchlist?",
+    "search": "Search",
+    "clear": "Clear",
+    "apply": "Apply",
+    "close": "Close",
+    "add": "Add",
+    "create": "Create"
+  },
+  "badges": {
+    "tv": "TV Series",
+    "anime": "Anime",
+    "demo": "Demo data",
+    "worldwide": "Worldwide",
+    "originalBroadcast": "Original broadcast · {{country}}",
+    "timeUnknown": "Time unknown",
+    "watched": "Watched",
+    "markWatched": "Mark watched",
+    "unmarkWatched": "Unmark watched"
+  },
+  "progress": {
+    "markedWatched": "Marked {{show}} {{code}} as watched",
+    "unmarkedWatched": "Removed watched mark for {{show}} {{code}}",
+    "updateFailed": "Could not update episode progress. Please try again.",
+    "statusTransitionToWatching": "{{show}} moved to Watching",
+    "statusTransitionResumedWatching": "{{show}} resumed — now Watching",
+    "statusTransitionToCompleted": "{{show}} marked as Completed",
+    "statusTransitionGeneric": "{{show}} status updated to {{status}}"
+  },
+  "releaseStatus": {
+    "scheduled": "Scheduled",
+    "aired_confirmed": "Aired (Verified)",
+    "delayed": "Delayed",
+    "unknown": "Unverified / Unknown"
+  },
+  "trackingStatus": {
+    "watching": "Watching",
+    "plan_to_watch": "Plan to watch",
+    "completed": "Completed",
+    "paused": "Paused",
+    "dropped": "Dropped"
+  },
+  "availabilityType": {
+    "flatrate": "Stream",
+    "free": "Free",
+    "ads": "With ads",
+    "rent": "Rent",
+    "buy": "Buy",
+    "other": "Available"
+  },
+  "platforms": {
+    "openWebsiteAria": "Open {{name}} website (opens in a new tab)",
+    "openWebsiteWithTypeAria": "{{name}} — {{type}} (opens in a new tab)",
+    "openWebsiteSavedAria": "Open {{name}} website — included in your saved services (opens in a new tab)",
+    "openWebsiteSavedWithTypeAria": "{{name}} — {{type}}, included in your saved services (opens in a new tab)",
+    "yourServiceBadge": "Your service",
+    "savedServiceSrOnly": "Included in your saved streaming services",
+    "additionalPaymentHint": "Additional payment required",
+    "moreCount": "+{{count}} more",
+    "moreCountAria": "{{count}} additional streaming platforms",
+    "groupsAria": "Streaming platforms by availability type",
+    "listAria": "Streaming platforms"
+  },
+  "channels": {
+    "in_app": "In-app",
+    "web_push": "Browser Push"
+  },
+  "states": {
+    "loading": "Loading...",
+    "errorTitle": "Something went wrong",
+    "emptyTitle": "Nothing here yet",
+    "signOutOfflineNotice": "Signed out on this device, but the server could not be reached to revoke the session."
+  },
+  "a11y": {
+    "skipToContent": "Skip to main content",
+    "mainNavigation": "Main navigation",
+    "mobileNavigation": "Mobile navigation",
+    "languageSwitcher": "Language",
+    "unreadCount_one": "{{count}} unread notification",
+    "unreadCount_other": "{{count}} unread notifications"
+  },
+  "footer": {
+    "tmdb": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+    "justWatch": "Streaming availability data provided by JustWatch.",
+    "tvmaze": "TV schedule data provided by TVmaze.com (CC BY-SA 4.0).",
+    "anilist": "Anime schedule data provided by AniList.co.",
+    "license": "Open-source under the MIT License. Third-party metadata and artwork remain subject to their respective licenses."
+  }
+}

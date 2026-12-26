@@ -1,0 +1,31 @@
+{
+  "title": "Statistics",
+  "subtitle": "Your watchlist breakdown, watched progress, and upcoming schedule.",
+  "emptyTitle": "No viewing statistics yet",
+  "emptyDescription": "Follow shows and mark episodes as watched to see your viewing stats here.",
+  "browseShows": "Discover shows",
+  "cards": {
+    "totalShows": "Total Shows",
+    "favorites": "{{count}} favorites",
+    "muted": "{{count}} muted",
+    "watchedEpisodes": "Watched Episodes",
+    "trackedProgress": "{{watched}} of {{total}} tracked episodes",
+    "estimatedWatchTime": "Estimated Watch Time",
+    "runtimeUnavailable": "Unavailable",
+    "runtimeUnavailableHint": "Runtime metadata is unavailable for your watched episodes.",
+    "runtimePartialHint": "Excludes {{count}} watched episode(s) without runtime metadata.",
+    "upcomingReleases": "Upcoming (7 Days)",
+    "upcoming30Days": "{{count}} in the next 30 days"
+  },
+  "breakdown": {
+    "byStatus": "Watchlist by Status",
+    "byType": "Watchlist by Type",
+    "tv": "TV Series",
+    "anime": "Anime"
+  },
+  "recentlyWatched": {
+    "title": "Recently Watched",
+    "empty": "You haven't marked any episodes as watched yet.",
+    "minutes": "{{count}} min"
+  }
+}

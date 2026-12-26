@@ -1,0 +1,31 @@
+EpisodeAlert — Third-Party Notices
+
+===========================================================================
+THIRD-PARTY CONTENT NOTICE
+===========================================================================
+
+The MIT License in LICENSE covers the EpisodeAlert source code only. TV/anime
+metadata, images, logos and streaming-availability data retrieved from
+third-party providers (including TMDB, TVmaze, AniList and JustWatch) are NOT
+covered by the MIT License and remain subject to the respective providers'
+licenses and terms of use. Streaming service names and logos are trademarks of
+their respective owners.
+
+===========================================================================
+THIRD-PARTY SOFTWARE NOTICE (INFORMATIONAL)
+===========================================================================
+
+EpisodeAlert references the following third-party NuGet packages licensed
+under the GNU Lesser General Public License v3.0 (LGPL-3.0):
+
+- Hangfire.Core (1.8.25)
+- Hangfire.AspNetCore (1.8.25)
+- Hangfire.PostgreSql (1.21.1)
+
+Important: The source repository references these packages via NuGet
+PackageReference entries and does not redistribute Hangfire binaries.
+Prebuilt container image / binary redistribution is subject to a separate
+LGPLv3 Section 4 compliance review (including Corresponding Source, relinking /
+library replacement, full GPL-3.0 and LGPL-3.0 license texts, and any
+applicable installation-information requirements). This NOTICE file alone does
+not constitute LGPLv3 compliance for binary or container distribution.

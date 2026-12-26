@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EpisodeAlert.API/EpisodeAlert.API.csproj" />
+    <Project Path="src/EpisodeAlert.Application/EpisodeAlert.Application.csproj" />
+    <Project Path="src/EpisodeAlert.Domain/EpisodeAlert.Domain.csproj" />
+    <Project Path="src/EpisodeAlert.Infrastructure/EpisodeAlert.Infrastructure.csproj" />
+    <Project Path="src/EpisodeAlert.Worker/EpisodeAlert.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EpisodeAlert.ArchitectureTests/EpisodeAlert.ArchitectureTests.csproj" />
+    <Project Path="tests/EpisodeAlert.IntegrationTests/EpisodeAlert.IntegrationTests.csproj" />
+    <Project Path="tests/EpisodeAlert.UnitTests/EpisodeAlert.UnitTests.csproj" />
+  </Folder>
+</Solution>

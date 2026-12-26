@@ -1,0 +1,18 @@
+[Unit]
+Description=EpisodeAlert Encrypted PostgreSQL Backup
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/episodealert
+ExecStart=/usr/bin/env bash /srv/episodealert/infrastructure/scripts/backup-postgres.sh --compose-file /srv/episodealert/docker-compose.prod.yml --env-file /srv/episodealert/.env.prod
+# Prefer IAM instance role or a restricted AWS shared credentials file (chmod 600) over static env vars:
+# Environment=AWS_SHARED_CREDENTIALS_FILE=/etc/episodealert/aws-backup-credentials
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/episodealert
+StandardOutput=journal
+StandardError=journal

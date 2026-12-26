@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="AspNetCore.HealthChecks.NpgSql" Version="9.0.0" />
+    <PackageReference Include="Hangfire.AspNetCore" Version="1.8.25" />
+    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EpisodeAlert.Application\EpisodeAlert.Application.csproj" />
+    <ProjectReference Include="..\EpisodeAlert.Infrastructure\EpisodeAlert.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EpisodeAlert.IntegrationTests" />
+    <InternalsVisibleTo Include="EpisodeAlert.UnitTests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,62 @@
+# EpisodeAlert — Production Caddy Reverse Proxy Configuration
+# Automatic HTTPS (ACME) + HTTP->HTTPS redirect + single-hop routing to API and Web.
+{
+	email {$ACME_EMAIL}
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+				request>orig_uri regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+				request>headers>Referer delete
+				resp_headers>Location regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+			}
+		}
+	}
+}
+
+{$APP_DOMAIN} {
+	# Structured JSON access logs to stdout; strip query strings and Referer to prevent token leakage.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+				request>orig_uri regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+				request>headers>Referer delete
+				resp_headers>Location regexp "(?i)(/api/calendar/feed/).*|\?.*$" "$1"
+			}
+		}
+	}
+
+	@sensitive_paths path_regexp (?i)^/+(api/calendar/feed/|reset-password(/|$))
+	log_skip @sensitive_paths
+
+	request_body {
+		max_size 3MB
+	}
+
+	# Initial HSTS rollout (short max-age; increase to 31536000 after HTTPS verification; no preload).
+	header {
+		Strict-Transport-Security "max-age=300; includeSubDomains"
+		-Server
+	}
+
+	# Block external access to internal health probes, Hangfire dashboard, Swagger, and metrics (case-insensitive).
+	@blocked path_regexp (?i)^/(health|hangfire|swagger|metrics)(/|$)
+	handle @blocked {
+		respond 404
+	}
+
+	# Single-hop reverse proxy for same-origin API requests (sets X-Forwarded-For / X-Forwarded-Proto).
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+
+	# Static SPA / PWA frontend served from the internal web container on port 8080.
+	handle {
+		encode zstd gzip
+		reverse_proxy web:8080
+	}
+}

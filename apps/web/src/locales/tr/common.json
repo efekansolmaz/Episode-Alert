@@ -1,0 +1,122 @@
+{
+  "appName": "EpisodeAlert",
+  "tagline": "Hiçbir bölümü kaçırmayın.",
+  "nav": {
+    "home": "Ana Sayfa",
+    "discover": "Keşfet",
+    "myShows": "Dizilerim",
+    "calendar": "Takvim",
+    "stats": "İstatistikler",
+    "notifications": "Bildirimler",
+    "settings": "Ayarlar",
+    "signIn": "Giriş yap",
+    "getStarted": "Hemen başla",
+    "signOut": "Çıkış yap"
+  },
+  "actions": {
+    "save": "Değişiklikleri kaydet",
+    "saving": "Kaydediliyor...",
+    "cancel": "İptal",
+    "delete": "Sil",
+    "edit": "Düzenle",
+    "retry": "Tekrar dene",
+    "follow": "Takip et",
+    "following": "Takip ediliyor",
+    "unfollow": "Takibi bırak",
+    "followShowAria": "{{title}} yapımını takip et",
+    "unfollowShowAria": "{{title}} takibini bırak",
+    "followedShow": "{{title}} takip edilmeye başlandı",
+    "alreadyFollowingShow": "{{title}} zaten takip ediliyor",
+    "unfollowedShow": "{{title}} takipten çıkarıldı",
+    "followFailed": "Bu yapım takip edilemedi. Lütfen tekrar deneyin.",
+    "unfollowFailed": "Takip durumu güncellenemedi. Lütfen tekrar deneyin.",
+    "rateLimited": "Şu anda çok fazla istek gönderildi. Lütfen kısa bir süre bekleyip tekrar deneyin.",
+    "remove": "Kaldır",
+    "confirmRemove": "Takip listesinden kaldırılsın mı?",
+    "search": "Ara",
+    "clear": "Temizle",
+    "apply": "Uygula",
+    "close": "Kapat",
+    "add": "Ekle",
+    "create": "Oluştur"
+  },
+  "badges": {
+    "tv": "Dizi",
+    "anime": "Anime",
+    "demo": "Demo verisi",
+    "worldwide": "Dünya genelinde",
+    "originalBroadcast": "Orijinal yayın · {{country}}",
+    "timeUnknown": "Saat bilinmiyor",
+    "watched": "İzlendi",
+    "markWatched": "İzlendi işaretle",
+    "unmarkWatched": "İzlendi işaretini kaldır"
+  },
+  "progress": {
+    "markedWatched": "{{show}} {{code}} izlendi olarak işaretlendi",
+    "unmarkedWatched": "{{show}} {{code}} izlendi işareti kaldırıldı",
+    "updateFailed": "Bölüm ilerlemesi güncellenemedi. Lütfen tekrar deneyin.",
+    "statusTransitionToWatching": "{{show}} İzleniyor durumuna geçti",
+    "statusTransitionResumedWatching": "{{show}} sürdürüldü — artık İzleniyor",
+    "statusTransitionToCompleted": "{{show}} Tamamlandı olarak işaretlendi",
+    "statusTransitionGeneric": "{{show}} durumu {{status}} olarak güncellendi"
+  },
+  "releaseStatus": {
+    "scheduled": "Planlandı",
+    "aired_confirmed": "Yayınlandı (Doğrulandı)",
+    "delayed": "Ertelendi",
+    "unknown": "Doğrulanmadı / Bilinmiyor"
+  },
+  "trackingStatus": {
+    "watching": "İzleniyor",
+    "plan_to_watch": "İzlenecek",
+    "completed": "Tamamlandı",
+    "paused": "Duraklatıldı",
+    "dropped": "Bırakıldı"
+  },
+  "availabilityType": {
+    "flatrate": "Yayında",
+    "free": "Ücretsiz",
+    "ads": "Reklamlı",
+    "rent": "Kirala",
+    "buy": "Satın al",
+    "other": "Mevcut"
+  },
+  "platforms": {
+    "openWebsiteAria": "{{name}} web sitesini aç (yeni sekmede açılır)",
+    "openWebsiteWithTypeAria": "{{name}} — {{type}} (yeni sekmede açılır)",
+    "openWebsiteSavedAria": "{{name}} web sitesini aç — kayıtlı hizmetlerinize dahil (yeni sekmede açılır)",
+    "openWebsiteSavedWithTypeAria": "{{name}} — {{type}}, kayıtlı hizmetlerinize dahil (yeni sekmede açılır)",
+    "yourServiceBadge": "Hizmetiniz",
+    "savedServiceSrOnly": "Kayıtlı yayın hizmetlerinize dahil",
+    "additionalPaymentHint": "Ek ödeme gerekir",
+    "moreCount": "+{{count}} daha",
+    "moreCountAria": "{{count}} ek yayın platformu",
+    "groupsAria": "Erişim türüne göre yayın platformları",
+    "listAria": "Yayın platformları"
+  },
+  "channels": {
+    "in_app": "Uygulama içi",
+    "web_push": "Tarayıcı Bildirimi"
+  },
+  "states": {
+    "loading": "Yükleniyor...",
+    "errorTitle": "Bir sorun oluştu",
+    "emptyTitle": "Henüz veri yok",
+    "signOutOfflineNotice": "Bu cihazda çıkış yapıldı, ancak oturumu iptal etmek için sunucuya ulaşılamadı."
+  },
+  "a11y": {
+    "skipToContent": "Ana içeriğe geç",
+    "mainNavigation": "Ana gezinme",
+    "mobileNavigation": "Mobil gezinme",
+    "languageSwitcher": "Dil seçimi",
+    "unreadCount_one": "{{count}} okunmamış bildirim",
+    "unreadCount_other": "{{count}} okunmamış bildirim"
+  },
+  "footer": {
+    "tmdb": "Bu ürün TMDB API kullanmaktadır ancak TMDB tarafından onaylanmamış veya sertifikalandırılmamıştır.",
+    "justWatch": "Yayın platformu verileri JustWatch tarafından sağlanmaktadır.",
+    "tvmaze": "Dizi yayın takvimi verileri TVmaze.com (CC BY-SA 4.0) tarafından sağlanmaktadır.",
+    "anilist": "Anime takvim verileri AniList.co tarafından sağlanmaktadır.",
+    "license": "MIT Lisansı altında açık kaynaklıdır. Üçüncü taraf meta verileri ve görseller kendi lisanslarına tabidir."
+  }
+}

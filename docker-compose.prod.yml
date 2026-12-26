@@ -1,0 +1,235 @@
+# EpisodeAlert — Production Docker Compose (Option A: Single VPS + Caddy)
+# Usage:
+#   1. Copy .env.prod.example to .env.prod (chmod 600) and fill real secrets/domain.
+#   2. Run database migrations explicitly before starting/updating services:
+#      docker compose -f docker-compose.prod.yml --env-file .env.prod --profile migrate run --rm migrate
+#   3. Start or update services:
+#      docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2.10.0-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge_web
+      - edge_api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web:
+    image: ${GHCR_REGISTRY:-ghcr.io}/${GHCR_NAMESPACE:?GHCR_NAMESPACE is required}/episodealert-web:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    networks:
+      - edge_web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  api:
+    image: ${GHCR_REGISTRY:-ghcr.io}/${GHCR_NAMESPACE:?GHCR_NAMESPACE is required}/episodealert-api:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:?POSTGRES_DB is required};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      Database__MigrateOnStartup: "false"
+      Seed__DevData: "false"
+      Providers__Mode: Live
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      Jwt__Issuer: ${JWT_ISSUER:-episodealert}
+      Jwt__Audience: ${JWT_AUDIENCE:-episodealert}
+      App__PublicUrl: https://${APP_DOMAIN:?APP_DOMAIN is required}
+      Cors__AllowedOrigins: ""
+      ReverseProxy__Enabled: "true"
+      ReverseProxy__ForwardLimit: "1"
+      ReverseProxy__KnownNetworks: ${EDGE_API_SUBNET:-172.29.10.0/24}
+      DataProtection__CertificatePath: /certs/${DATAPROTECTION_CERTIFICATE_FILENAME:-dp.pfx}
+      DataProtection__CertificatePassword: ${DATAPROTECTION_CERTIFICATE_PASSWORD:?DATAPROTECTION_CERTIFICATE_PASSWORD is required}
+      DataProtection__FallbackCertificatePath: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PATH:-}
+      DataProtection__FallbackCertificatePassword: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PASSWORD:-}
+      TMDB__ApiReadAccessToken: ${TMDB_API_READ_ACCESS_TOKEN:-}
+      WebPush__PublicKey: ${WEBPUSH_PUBLIC_KEY:-}
+      WebPush__PrivateKey: ${WEBPUSH_PRIVATE_KEY:-}
+      WebPush__Subject: ${WEBPUSH_SUBJECT:?WEBPUSH_SUBJECT is required}
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__User: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@example.com>}
+      Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
+    volumes:
+      - ${DATAPROTECTION_CERTS_DIR:?DATAPROTECTION_CERTS_DIR is required}:/certs:ro
+    networks:
+      - edge_api
+      - db_internal
+      - egress
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  worker:
+    image: ${GHCR_REGISTRY:-ghcr.io}/${GHCR_NAMESPACE:?GHCR_NAMESPACE is required}/episodealert-worker:${IMAGE_TAG:?IMAGE_TAG is required}
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:?POSTGRES_DB is required};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      Providers__Mode: Live
+      Hangfire__Enabled: "true"
+      Hangfire__DashboardEnabled: "false"
+      Hangfire__AllowPrivateNetworks: "false"
+      App__PublicUrl: https://${APP_DOMAIN:?APP_DOMAIN is required}
+      DataProtection__CertificatePath: /certs/${DATAPROTECTION_CERTIFICATE_FILENAME:-dp.pfx}
+      DataProtection__CertificatePassword: ${DATAPROTECTION_CERTIFICATE_PASSWORD:?DATAPROTECTION_CERTIFICATE_PASSWORD is required}
+      DataProtection__FallbackCertificatePath: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PATH:-}
+      DataProtection__FallbackCertificatePassword: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PASSWORD:-}
+      TMDB__ApiReadAccessToken: ${TMDB_API_READ_ACCESS_TOKEN:-}
+      WebPush__PublicKey: ${WEBPUSH_PUBLIC_KEY:-}
+      WebPush__PrivateKey: ${WEBPUSH_PRIVATE_KEY:-}
+      WebPush__Subject: ${WEBPUSH_SUBJECT:?WEBPUSH_SUBJECT is required}
+      Smtp__Host: ${SMTP_HOST:-}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__User: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@example.com>}
+      Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
+    volumes:
+      - ${DATAPROTECTION_CERTS_DIR:?DATAPROTECTION_CERTS_DIR is required}:/certs:ro
+    networks:
+      - db_internal
+      - egress
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+
+  migrate:
+    image: ${GHCR_REGISTRY:-ghcr.io}/${GHCR_NAMESPACE:?GHCR_NAMESPACE is required}/episodealert-api:${IMAGE_TAG:?IMAGE_TAG is required}
+    profiles: ["migrate"]
+    restart: "no"
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:?POSTGRES_DB is required};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      Database__MigrateOnStartup: "false"
+      Seed__DevData: "false"
+      Providers__Mode: Live
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      DataProtection__CertificatePath: /certs/${DATAPROTECTION_CERTIFICATE_FILENAME:-dp.pfx}
+      DataProtection__CertificatePassword: ${DATAPROTECTION_CERTIFICATE_PASSWORD:?DATAPROTECTION_CERTIFICATE_PASSWORD is required}
+      DataProtection__FallbackCertificatePath: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PATH:-}
+      DataProtection__FallbackCertificatePassword: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PASSWORD:-}
+    volumes:
+      - ${DATAPROTECTION_CERTS_DIR:?DATAPROTECTION_CERTS_DIR is required}:/certs:ro
+    networks:
+      - db_internal
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - db_internal
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+networks:
+  edge_web:
+    driver: bridge
+  edge_api:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_API_SUBNET:-172.29.10.0/24}
+  db_internal:
+    driver: bridge
+    internal: true
+  egress:
+    driver: bridge
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

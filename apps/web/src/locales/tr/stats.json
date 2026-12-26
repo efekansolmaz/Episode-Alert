@@ -1,0 +1,31 @@
+{
+  "title": "İstatistikler",
+  "subtitle": "İzleme listenin dağılımı, izlenen bölümler ve yaklaşan yayın takvimin.",
+  "emptyTitle": "Henüz izleme istatistiği yok",
+  "emptyDescription": "İstatistiklerini görmek için dizi veya anime takip et ve izlediğin bölümleri işaretle.",
+  "browseShows": "Dizileri keşfet",
+  "cards": {
+    "totalShows": "Toplam Yapım",
+    "favorites": "{{count}} favori",
+    "muted": "{{count}} sessize alınan",
+    "watchedEpisodes": "İzlenen Bölümler",
+    "trackedProgress": "Takip edilen {{total}} bölümden {{watched}} tanesi",
+    "estimatedWatchTime": "Tahmini İzleme Süresi",
+    "runtimeUnavailable": "Kullanılamıyor",
+    "runtimeUnavailableHint": "İzlenen bölümler için süre bilgisi mevcut değil.",
+    "runtimePartialHint": "Süre bilgisi olmayan {{count}} izlenen bölüm hariç tutuldu.",
+    "upcomingReleases": "Yaklaşan (7 Gün)",
+    "upcoming30Days": "Önümüzdeki 30 günde {{count}}"
+  },
+  "breakdown": {
+    "byStatus": "Duruma Göre İzleme Listesi",
+    "byType": "Türe Göre İzleme Listesi",
+    "tv": "Diziler",
+    "anime": "Anime"
+  },
+  "recentlyWatched": {
+    "title": "Son İzlenenler",
+    "empty": "Henüz izlendi olarak işaretlenmiş bölüm yok.",
+    "minutes": "{{count}} dk"
+  }
+}

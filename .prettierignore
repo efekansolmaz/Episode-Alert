@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+backend
+*.md
+pnpm-lock.yaml
+apps/web/playwright-report
+apps/web/test-results
