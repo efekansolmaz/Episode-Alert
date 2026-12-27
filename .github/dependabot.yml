@@ -29,3 +29,10 @@ updates:
     directory: "/apps/web"
     schedule:
       interval: "weekly"
+    ignore:
+      # Track NGINX Stable (1.30.x) patch updates on Alpine 3.24; prevent automatic
+      # minor/major bumps onto NGINX Mainline (1.31.x).
+      - dependency-name: "nginx/nginx-unprivileged"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
