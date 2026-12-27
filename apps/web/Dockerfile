@@ -12,7 +12,7 @@ COPY packages/ packages/
 COPY apps/web/ apps/web/
 RUN pnpm --filter @episodealert/web build
 
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24 AS runtime
+FROM nginx/nginx-unprivileged:1.30.9-alpine3.24@sha256:b21a4fb0c5ab736b3f6f6f268d1b99880a1e5b3d45bab58791280ec317aaa25d AS runtime
 COPY --chown=101:101 apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=101:101 /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 8080
