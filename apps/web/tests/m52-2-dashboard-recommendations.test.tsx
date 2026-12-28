@@ -309,6 +309,23 @@ describe("M5.2-2 Task 3 — Dashboard Personalized Recommendations Integration",
     await user.click(within(recRegion).getByRole("link", { name: /Discover/i }));
     expect(await screen.findByRole("heading", { name: /Discover TV series & anime/i })).toBeInTheDocument();
 
+    // Wait for DashboardPage's passive unmount cleanup and DiscoverPage's passive
+    // PersonalizedRecommendationsSection observer subscription before invalidating.
+    await waitFor(() => {
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: ["watchlist", "recent"] })
+          ?.getObserversCount(),
+      ).toBe(0);
+      expect(
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: personalizedRecommendationsQueryKey("dash-user-1") })
+          ?.getObserversCount(),
+      ).toBe(1);
+    });
+
     followedItems = [];
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: ["watchlist"], refetchType: "none" });
