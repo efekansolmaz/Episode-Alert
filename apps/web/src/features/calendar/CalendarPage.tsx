@@ -295,7 +295,7 @@ export function CalendarPage() {
   }, [lang]);
 
   const handleDayKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, day: Date) => {
-    let nextDate: Date | null = null;
+    let nextDate: Date;
     switch (e.key) {
       case "ArrowRight":
         nextDate = addDays(day, 1);
