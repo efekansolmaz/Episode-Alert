@@ -19,11 +19,34 @@ updates:
       # Stay on v7.x unless licensing is explicitly reviewed and approved.
       - dependency-name: "FluentAssertions"
         versions: [">= 8.0.0"]
+      # Stay on .NET 10 LTS (net10.0); prevent automatic major bumps onto .NET 11 STS
+      # across Microsoft .NET framework packages while preserving 10.x patch/minor updates.
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "Microsoft.Bcl.Cryptography"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "docker"
     directory: "/infrastructure/docker"
     schedule:
       interval: "weekly"
+    ignore:
+      # Stay on .NET 10 LTS container images; prevent automatic 10.0 -> 11.0 major bumps.
+      # Note: Dependabot Docker dependency-name omits the registry host (mcr.microsoft.com/).
+      - dependency-name: "dotnet/sdk"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "dotnet/aspnet"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "docker"
     directory: "/apps/web"
@@ -35,4 +58,9 @@ updates:
       - dependency-name: "nginx/nginx-unprivileged"
         update-types:
           - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # Stay on Node.js 22 LTS (Corepack required by apps/web/Dockerfile); prevent
+      # automatic major bumps onto Node 24/26+.
+      - dependency-name: "node"
+        update-types:
           - "version-update:semver-major"
