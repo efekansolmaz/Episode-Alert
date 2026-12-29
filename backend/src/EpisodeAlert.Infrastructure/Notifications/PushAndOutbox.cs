@@ -37,10 +37,14 @@ public sealed class WebPushOptions
     public int GetMaxConcurrentDeviceDeliveries() => Math.Clamp(MaxConcurrentDeviceDeliveries, 1, 10);
 }
 
-/// <summary>Claims pending outbox rows with PostgreSQL FOR UPDATE SKIP LOCKED and dead-letters lease-expired exhausted rows.</summary>
-public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxStore
+/// <summary>
+/// Claims pending outbox rows with PostgreSQL FOR UPDATE SKIP LOCKED and dead-letters lease-expired exhausted rows.
+/// Implements segregated <see cref="IOutboxStore"/> (excludes <c>email</c>) and <see cref="IEmailOutboxStore"/> (<c>email</c> only).
+/// </summary>
+public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxStore, IEmailOutboxStore
 {
     private const string LeaseExpiryError = "Exceeded maximum delivery attempts after worker lease expiry.";
+    private const string ExpiredWhileUnavailableReason = "email_expired_while_unavailable";
 
     public bool ClaimsSetProcessingStatus => true;
 
@@ -53,6 +57,7 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
         {
             var exhaustedRows = await db.NotificationOutbox
                 .Where(o =>
+                    o.Channel != NotificationChannel.Email &&
                     ((o.Status == OutboxStatus.Processing && o.RetryCount >= maxRetries) ||
                      (o.Status == OutboxStatus.Pending && o.RetryCount > maxRetries)) &&
                     o.NextAttemptAt <= now)
@@ -86,6 +91,7 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
 
             var rows = await db.NotificationOutbox
                 .Where(o =>
+                    o.Channel != NotificationChannel.Email &&
                     ((o.Status == OutboxStatus.Pending && o.RetryCount <= maxRetries) ||
                      (o.Status == OutboxStatus.Processing && o.RetryCount < maxRetries)) &&
                     o.NextAttemptAt <= now)
@@ -113,6 +119,7 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
         // following Tier 1 (users FOR SHARE) -> Tier 3 (outbox + scheduled_notifications ORDER BY id FOR UPDATE).
         var deadLetterCandidates = await db.NotificationOutbox.AsNoTracking()
             .Where(o =>
+                o.Channel != NotificationChannel.Email &&
                 ((o.Status == OutboxStatus.Processing && o.RetryCount >= maxRetries) ||
                  (o.Status == OutboxStatus.Pending && o.RetryCount > maxRetries)) &&
                 o.NextAttemptAt <= now)
@@ -141,6 +148,7 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
                         WHERE id IN (
                             SELECT id FROM notification_outbox
                             WHERE id = ANY({liveIds})
+                              AND channel <> 'email'
                               AND (
                                   (status = 'processing' AND retry_count >= {maxRetries})
                                   OR (status = 'pending' AND retry_count > {maxRetries})
@@ -203,10 +211,11 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
                 next_attempt_at = {nextAttempt}
             WHERE id IN (
                 SELECT id FROM notification_outbox
-                WHERE (
+                WHERE channel <> 'email'
+                  AND (
                     (status = 'pending' AND retry_count <= {maxRetries})
                     OR (status = 'processing' AND retry_count < {maxRetries})
-                )
+                  )
                   AND next_attempt_at <= {now}
                 ORDER BY next_attempt_at, id
                 LIMIT {batchSize}
@@ -280,6 +289,587 @@ public sealed class OutboxStore(AppDbContext db, TimeProvider clock) : IOutboxSt
             """;
         await db.Database.ExecuteSqlInterpolatedAsync(releaseSql, ct);
     }
+
+    public async Task<bool> HasDueEmailOutboxAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var maxRetries = NotificationOutboxMessage.MaxRetries;
+        return await db.NotificationOutbox.AsNoTracking()
+            .AnyAsync(o =>
+                o.Channel == NotificationChannel.Email &&
+                ((o.Status == OutboxStatus.Pending && o.RetryCount <= maxRetries) ||
+                 (o.Status == OutboxStatus.Processing && o.RetryCount < maxRetries)) &&
+                o.NextAttemptAt <= now,
+                ct);
+    }
+
+    public async Task<IReadOnlyList<ClaimedEmailOutboxItem>> ClaimEmailBatchAsync(int batchSize, TimeSpan lease, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var nextAttempt = now.Add(lease);
+        var maxRetries = NotificationOutboxMessage.MaxRetries;
+
+        await DeadLetterExhaustedEmailRowsAsync(batchSize, now, ct);
+
+        if (!db.Database.IsRelational())
+        {
+            var rows = await db.NotificationOutbox
+                .Where(o =>
+                    o.Channel == NotificationChannel.Email &&
+                    ((o.Status == OutboxStatus.Pending && o.RetryCount <= maxRetries) ||
+                     (o.Status == OutboxStatus.Processing && o.RetryCount < maxRetries)) &&
+                    o.NextAttemptAt <= now)
+                .OrderBy(o => o.NextAttemptAt)
+                .ThenBy(o => o.Id)
+                .Take(batchSize)
+                .ToListAsync(ct);
+
+            var claimed = new List<ClaimedEmailOutboxItem>(rows.Count);
+            foreach (var r in rows)
+            {
+                if (r.Status == OutboxStatus.Processing)
+                {
+                    r.RetryCount++;
+                }
+
+                r.Status = OutboxStatus.Processing;
+                r.NextAttemptAt = nextAttempt;
+                claimed.Add(new ClaimedEmailOutboxItem(
+                    r.Id,
+                    r.UserId,
+                    r.ScheduledNotificationId,
+                    r.EpisodeReleaseId,
+                    r.ShowId,
+                    r.NotificationType,
+                    r.Channel,
+                    r.Payload,
+                    r.IdempotencyKey,
+                    r.RetryCount,
+                    r.NextAttemptAt,
+                    r.CreatedAt,
+                    r.LastError));
+            }
+
+            if (rows.Count > 0)
+            {
+                await db.SaveChangesAsync(ct);
+            }
+
+            return claimed;
+        }
+
+        // Valid PostgreSQL 17 CTE pattern: SELECT ... FOR UPDATE OF o SKIP LOCKED inside candidate CTE,
+        // joined to UPDATE ... FROM candidates ... RETURNING full 13-column ClaimedEmailOutboxItem projection.
+        const string sql = """
+            WITH candidates AS (
+                SELECT o.id
+                FROM notification_outbox o
+                WHERE o.channel = 'email'
+                  AND (
+                      (o.status = 'pending' AND o.retry_count <= @maxRetries)
+                      OR (o.status = 'processing' AND o.retry_count < @maxRetries)
+                  )
+                  AND o.next_attempt_at <= @now
+                ORDER BY o.next_attempt_at, o.id
+                LIMIT @batchSize
+                FOR UPDATE OF o SKIP LOCKED
+            )
+            UPDATE notification_outbox o
+            SET status = 'processing',
+                retry_count = CASE WHEN o.status = 'processing' THEN o.retry_count + 1 ELSE o.retry_count END,
+                next_attempt_at = @nextAttempt
+            FROM candidates c
+            WHERE o.id = c.id
+            RETURNING
+                o.id,
+                o.user_id,
+                o.scheduled_notification_id,
+                o.episode_release_id,
+                o.show_id,
+                o.notification_type,
+                o.channel,
+                o.payload,
+                o.idempotency_key,
+                o.retry_count,
+                o.next_attempt_at,
+                o.created_at,
+                o.last_error;
+            """;
+
+        var connection = db.Database.GetDbConnection();
+        var shouldClose = connection.State != System.Data.ConnectionState.Open;
+        if (shouldClose)
+        {
+            await connection.OpenAsync(ct);
+        }
+
+        var results = new List<ClaimedEmailOutboxItem>();
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Parameters.Add(new NpgsqlParameter("maxRetries", maxRetries));
+            cmd.Parameters.Add(new NpgsqlParameter("now", now.ToUniversalTime()));
+            cmd.Parameters.Add(new NpgsqlParameter("batchSize", batchSize));
+            cmd.Parameters.Add(new NpgsqlParameter("nextAttempt", nextAttempt.ToUniversalTime()));
+
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                results.Add(new ClaimedEmailOutboxItem(
+                    reader.GetGuid(0),
+                    reader.GetGuid(1),
+                    reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                    reader.IsDBNull(3) ? null : reader.GetGuid(3),
+                    reader.IsDBNull(4) ? null : reader.GetGuid(4),
+                    ParseEnum<NotificationType>(reader.GetString(5)),
+                    ParseEnum<NotificationChannel>(reader.GetString(6)),
+                    reader.GetString(7),
+                    reader.GetString(8),
+                    reader.GetInt32(9),
+                    reader.GetFieldValue<DateTimeOffset>(10).ToUniversalTime(),
+                    reader.GetFieldValue<DateTimeOffset>(11).ToUniversalTime(),
+                    reader.IsDBNull(12) ? null : reader.GetString(12)));
+            }
+        }
+        finally
+        {
+            if (shouldClose)
+            {
+                await connection.CloseAsync();
+            }
+        }
+
+        return results.OrderBy(x => x.NextAttemptAt).ThenBy(x => x.Id).ToList();
+    }
+
+    internal async Task<int> DeadLetterExhaustedEmailRowsAsync(int batchSize, DateTimeOffset now, CancellationToken ct)
+    {
+        var maxRetries = NotificationOutboxMessage.MaxRetries;
+        if (!db.Database.IsRelational())
+        {
+            var exhaustedRows = await db.NotificationOutbox
+                .Where(o =>
+                    o.Channel == NotificationChannel.Email &&
+                    ((o.Status == OutboxStatus.Processing && o.RetryCount >= maxRetries) ||
+                     (o.Status == OutboxStatus.Pending && o.RetryCount > maxRetries)) &&
+                    o.NextAttemptAt <= now)
+                .OrderBy(o => o.Id)
+                .Take(batchSize)
+                .ToListAsync(ct);
+            if (exhaustedRows.Count == 0)
+            {
+                return 0;
+            }
+
+            var convergences = new Dictionary<Guid, TerminalHistoryConvergenceResult>(exhaustedRows.Count);
+            foreach (var exhausted in exhaustedRows)
+            {
+                var safeErr = string.IsNullOrWhiteSpace(exhausted.LastError) ? LeaseExpiryError : exhausted.LastError;
+                convergences[exhausted.Id] = await EmailTerminalConvergence.EnsureTerminalHistoryAsync(
+                    db, exhausted, DeliveryStatus.Failed, safeErr, now, ct);
+            }
+
+            var linkedSnById = await LoadLinkedScheduledNotificationsAsync(exhaustedRows, ct);
+            foreach (var exhausted in exhaustedRows)
+            {
+                ScheduledNotification? sn = exhausted.ScheduledNotificationId is { } snId && linkedSnById.TryGetValue(snId, out var loaded)
+                    ? loaded
+                    : null;
+                EmailTerminalConvergence.ApplyConvergedState(exhausted, sn, convergences[exhausted.Id], now);
+            }
+
+            await db.SaveChangesAsync(ct);
+            return exhaustedRows.Count;
+        }
+
+        var candidates = await db.NotificationOutbox.AsNoTracking()
+            .Where(o =>
+                o.Channel == NotificationChannel.Email &&
+                ((o.Status == OutboxStatus.Processing && o.RetryCount >= maxRetries) ||
+                 (o.Status == OutboxStatus.Pending && o.RetryCount > maxRetries)) &&
+                o.NextAttemptAt <= now)
+            .OrderBy(o => o.Id)
+            .Take(batchSize)
+            .Select(o => new { o.Id, o.UserId })
+            .ToListAsync(ct);
+        if (candidates.Count == 0)
+        {
+            return 0;
+        }
+
+        var ownsTx = db.Database.CurrentTransaction is null;
+        var tx = ownsTx ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            // Tier 1: users FOR SHARE (ascending order).
+            var userIds = candidates.Select(c => c.UserId).Distinct().ToList();
+            var liveUsers = await db.AcquireUserRowLocksAsync(userIds, exclusive: false, ct);
+            var liveIds = candidates
+                .Where(c => liveUsers.Contains(c.UserId))
+                .Select(c => c.Id)
+                .OrderBy(id => id)
+                .ToArray();
+            if (liveIds.Length == 0)
+            {
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                return 0;
+            }
+
+            // Tier 3a: lock notification_outbox rows first WITHOUT modifying them yet.
+            FormattableString lockSql = $"""
+                SELECT id AS "Value"
+                FROM notification_outbox
+                WHERE id = ANY({liveIds})
+                  AND channel = 'email'
+                  AND (
+                      (status = 'processing' AND retry_count >= {maxRetries})
+                      OR (status = 'pending' AND retry_count > {maxRetries})
+                  )
+                  AND next_attempt_at <= {now}
+                ORDER BY id
+                FOR UPDATE SKIP LOCKED
+                """;
+            var lockedIds = await db.Database.SqlQuery<Guid>(lockSql).ToListAsync(ct);
+            if (lockedIds.Count == 0)
+            {
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                return 0;
+            }
+
+            // Keep all tracked outbox & scheduled_notifications Unchanged until every Tier 3b savepoint completes!
+            var lockedRows = await db.NotificationOutbox
+                .Where(o => lockedIds.Contains(o.Id))
+                .OrderBy(o => o.Id)
+                .ToListAsync(ct);
+
+            // Tier 3b: converge terminal history rows one by one via savepoints.
+            var convergences = new Dictionary<Guid, TerminalHistoryConvergenceResult>(lockedRows.Count);
+            foreach (var row in lockedRows)
+            {
+                var safeErr = string.IsNullOrWhiteSpace(row.LastError) ? LeaseExpiryError : row.LastError;
+                convergences[row.Id] = await EmailTerminalConvergence.EnsureTerminalHistoryAsync(
+                    db, row, DeliveryStatus.Failed, safeErr, now, ct);
+            }
+
+            // Tier 3d: lock all linked scheduled notifications in ascending id order.
+            var linkedSnIds = lockedRows
+                .Where(o => o.ScheduledNotificationId.HasValue)
+                .Select(o => o.ScheduledNotificationId!.Value)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToArray();
+            Dictionary<Guid, ScheduledNotification> linkedSnById = [];
+            if (linkedSnIds.Length > 0)
+            {
+                var lockedSnIds = await db.LockScheduledNotificationIdsByIdsAsync(linkedSnIds, ct);
+                if (lockedSnIds is { Count: > 0 })
+                {
+                    linkedSnById = await db.ScheduledNotifications
+                        .Where(s => lockedSnIds.Contains(s.Id))
+                        .ToDictionaryAsync(s => s.Id, ct);
+                }
+            }
+
+            // Apply converged state to all outbox & linked scheduled_notification rows and save once.
+            foreach (var row in lockedRows)
+            {
+                ScheduledNotification? sn = row.ScheduledNotificationId is { } snId && linkedSnById.TryGetValue(snId, out var loaded)
+                    ? loaded
+                    : null;
+                EmailTerminalConvergence.ApplyConvergedState(row, sn, convergences[row.Id], now);
+            }
+
+            await db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
+
+            return lockedRows.Count;
+        }
+        catch
+        {
+            if (tx is not null)
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+            }
+
+            db.ClearChangeTracker();
+            throw;
+        }
+        finally
+        {
+            if (tx is not null)
+            {
+                await tx.DisposeAsync();
+            }
+        }
+    }
+
+    public async Task DeferClaimedEmailAsync(
+        Guid id,
+        DateTimeOffset expectedLeaseExpiry,
+        DateTimeOffset nextAttemptAt,
+        string reason,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var safeReason = NotificationOutboxMessage.SafeTruncate(
+            string.IsNullOrWhiteSpace(reason) ? "smtp_deferred" : reason,
+            2000);
+        if (!db.Database.IsRelational())
+        {
+            var row = await db.NotificationOutbox.FirstOrDefaultAsync(o =>
+                o.Id == id &&
+                o.Channel == NotificationChannel.Email &&
+                o.Status == OutboxStatus.Processing &&
+                o.NextAttemptAt <= expectedLeaseExpiry, ct);
+            if (row is null)
+            {
+                return;
+            }
+
+            row.Status = OutboxStatus.Pending;
+            row.NextAttemptAt = nextAttemptAt > now ? nextAttemptAt : now;
+            row.LastError = safeReason;
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+
+        var targetTime = (nextAttemptAt > now ? nextAttemptAt : now).ToUniversalTime();
+        FormattableString sql = $"""
+            UPDATE notification_outbox
+            SET status = 'pending',
+                next_attempt_at = {targetTime},
+                last_error = {safeReason}
+            WHERE id = {id}
+              AND channel = 'email'
+              AND status = 'processing'
+              AND next_attempt_at <= {expectedLeaseExpiry.ToUniversalTime()}
+            """;
+        await db.Database.ExecuteSqlInterpolatedAsync(sql, ct);
+    }
+
+    public async Task ReleaseClaimedEmailAsync(IReadOnlyList<Guid> ids, DateTimeOffset maxExpectedLeaseExpiry, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        var now = clock.GetUtcNow();
+        var orderedIds = ids.Distinct().OrderBy(id => id).ToArray();
+        if (!db.Database.IsRelational())
+        {
+            var idSet = orderedIds.ToHashSet();
+            var rows = await db.NotificationOutbox
+                .Where(o => idSet.Contains(o.Id)
+                            && o.Channel == NotificationChannel.Email
+                            && o.Status == OutboxStatus.Processing
+                            && o.NextAttemptAt > now
+                            && o.NextAttemptAt <= maxExpectedLeaseExpiry)
+                .ToListAsync(ct);
+            if (rows.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var r in rows)
+            {
+                r.Status = OutboxStatus.Pending;
+                r.NextAttemptAt = now;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return;
+        }
+
+        FormattableString sql = $"""
+            UPDATE notification_outbox
+            SET status = 'pending',
+                next_attempt_at = {now.ToUniversalTime()}
+            WHERE id IN (
+                SELECT id FROM notification_outbox
+                WHERE id = ANY({orderedIds})
+                  AND channel = 'email'
+                  AND status = 'processing'
+                  AND next_attempt_at > {now.ToUniversalTime()}
+                  AND next_attempt_at <= {maxExpectedLeaseExpiry.ToUniversalTime()}
+                ORDER BY id
+                FOR UPDATE SKIP LOCKED
+            )
+            """;
+        await db.Database.ExecuteSqlInterpolatedAsync(sql, ct);
+    }
+
+    public async Task<int> ExpireStalePendingEmailOutboxAsync(TimeSpan maxUnavailableDeferralWindow, int batchSize, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var cutoff = now.Subtract(maxUnavailableDeferralWindow);
+
+        var candidateIds = await db.NotificationOutbox.AsNoTracking()
+            .Where(o =>
+                o.Channel == NotificationChannel.Email &&
+                o.Status == OutboxStatus.Pending &&
+                (
+                    ((o.NotificationType == NotificationType.Aired || o.NotificationType == NotificationType.ReleaseChanged) &&
+                     o.CreatedAt <= cutoff) ||
+                    (o.NotificationType == NotificationType.UpcomingReminder &&
+                     o.EpisodeReleaseId.HasValue &&
+                     db.EpisodeReleases.Any(r => r.Id == o.EpisodeReleaseId.Value && r.ScheduledAtUtc <= now))
+                ))
+            .OrderBy(o => o.Id)
+            .Take(batchSize)
+            .Select(o => new { o.Id, o.UserId })
+            .ToListAsync(ct);
+        if (candidateIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var isRelational = db.Database.IsRelational();
+        var ownsTx = isRelational && db.Database.CurrentTransaction is null;
+        var tx = ownsTx ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            List<Guid> targetOutboxIds;
+            if (isRelational)
+            {
+                var userIds = candidateIds.Select(c => c.UserId).Distinct().ToList();
+                var liveUsers = await db.AcquireUserRowLocksAsync(userIds, exclusive: false, ct);
+                var liveIds = candidateIds
+                    .Where(c => liveUsers.Contains(c.UserId))
+                    .Select(c => c.Id)
+                    .OrderBy(id => id)
+                    .ToArray();
+                if (liveIds.Length == 0)
+                {
+                    if (tx is not null)
+                    {
+                        await tx.CommitAsync(ct);
+                    }
+
+                    return 0;
+                }
+
+                // Tier 3a: lock pending email outbox rows.
+                FormattableString lockSql = $"""
+                    SELECT id AS "Value"
+                    FROM notification_outbox
+                    WHERE id = ANY({liveIds})
+                      AND channel = 'email'
+                      AND status = 'pending'
+                    ORDER BY id
+                    FOR UPDATE SKIP LOCKED
+                    """;
+                targetOutboxIds = await db.Database.SqlQuery<Guid>(lockSql).ToListAsync(ct);
+            }
+            else
+            {
+                targetOutboxIds = candidateIds.Select(c => c.Id).ToList();
+            }
+
+            if (targetOutboxIds.Count == 0)
+            {
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                return 0;
+            }
+
+            var rows = await db.NotificationOutbox
+                .Where(o => targetOutboxIds.Contains(o.Id) && o.Status == OutboxStatus.Pending)
+                .OrderBy(o => o.Id)
+                .ToListAsync(ct);
+            if (rows.Count == 0)
+            {
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                return 0;
+            }
+
+            var rowIds = rows.Select(r => r.Id).ToList();
+            var deliveredOutboxIds = (await db.NotificationHistory.AsNoTracking()
+                    .Where(h => rowIds.Contains(h.OutboxId) && h.Channel == NotificationChannel.Email && h.DeviceId == null && h.DeliveryStatus == DeliveryStatus.Delivered)
+                    .Select(h => h.OutboxId)
+                    .Distinct()
+                    .ToListAsync(ct))
+                .ToHashSet();
+
+            // Tier 3d: lock linked scheduled notifications in ascending id order.
+            var snIds = rows
+                .Where(o => o.ScheduledNotificationId.HasValue)
+                .Select(o => o.ScheduledNotificationId!.Value)
+                .Distinct()
+                .OrderBy(id => id)
+                .ToList();
+            if (isRelational && snIds.Count > 0)
+            {
+                await db.LockScheduledNotificationIdsByIdsAsync(snIds, ct);
+            }
+
+            var snById = snIds.Count == 0
+                ? []
+                : await db.ScheduledNotifications
+                    .Where(s => snIds.Contains(s.Id))
+                    .ToDictionaryAsync(s => s.Id, ct);
+
+            foreach (var row in rows)
+            {
+                row.Status = OutboxStatus.Processed;
+                row.ProcessedAt = now;
+                row.LastError = deliveredOutboxIds.Contains(row.Id) ? null : $"Suppressed ({ExpiredWhileUnavailableReason})";
+
+                if (row.ScheduledNotificationId is { } snId &&
+                    snById.TryGetValue(snId, out var sn) &&
+                    sn.Status is ScheduledNotificationStatus.Pending or ScheduledNotificationStatus.Enqueued)
+                {
+                    if (deliveredOutboxIds.Contains(row.Id))
+                    {
+                        sn.Status = ScheduledNotificationStatus.Sent;
+                        sn.ProcessedAt = now;
+                        sn.UpdatedAt = now;
+                    }
+                    else
+                    {
+                        sn.Skip(ExpiredWhileUnavailableReason, now);
+                    }
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
+
+            return rows.Count;
+        }
+        finally
+        {
+            if (tx is not null)
+            {
+                await tx.DisposeAsync();
+            }
+        }
+    }
+
+    private static TEnum ParseEnum<TEnum>(string snakeValue) where TEnum : struct, Enum =>
+        Enum.Parse<TEnum>(snakeValue.Replace("_", string.Empty), ignoreCase: true);
 }
 
 /// <summary>

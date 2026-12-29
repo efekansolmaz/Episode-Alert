@@ -31,6 +31,9 @@ public interface IAppDbContext
     DbSet<UserStreamingService> UserStreamingServices =>
         throw new NotSupportedException("UserStreamingServices is not implemented on this IAppDbContext test double.");
 
+    DbSet<SmtpCircuitBreakerState> SmtpCircuitBreakerStates =>
+        throw new NotSupportedException("SmtpCircuitBreakerStates is not implemented on this IAppDbContext test double.");
+
     DatabaseFacade Database { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
@@ -138,6 +141,28 @@ public interface IAppDbContext
     /// </summary>
     Task<IReadOnlyList<Guid>?> LockPendingShowOutboxIdsAsync(Guid userId, Guid showId, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<Guid>?>(null);
+
+    /// <summary>
+    /// Tier 3 PostgreSQL row lock (<c>ORDER BY s.id FOR UPDATE OF s</c>) on all pending scheduled notifications
+    /// for a user/show plus any explicitly linked scheduled notification IDs in a single ascending pass.
+    /// Uses an <c>EXISTS</c> predicate instead of <c>LEFT JOIN</c>.
+    /// Returns <see langword="null"/> on non-relational/in-memory providers.
+    /// </summary>
+    Task<IReadOnlyList<Guid>?> LockShowPendingAndLinkedNotificationIdsAsync(
+        Guid userId,
+        Guid showId,
+        IReadOnlyCollection<Guid> linkedScheduledNotificationIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Guid>?>(null);
+
+    /// <summary>
+    /// Tier 3c PostgreSQL row lock (<c>FOR UPDATE</c>) on the user's <c>notification_preferences</c> row,
+    /// idempotently inserting a default row first via <c>ON CONFLICT (user_id) DO NOTHING</c> so concurrent
+    /// finalizations serialize safely even when the row does not initially exist.
+    /// Returns <see langword="null"/> on non-relational/in-memory providers.
+    /// </summary>
+    Task<Guid?> EnsureAndLockNotificationPreferencesAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<Guid?>(null);
 
     /// <summary>
     /// Tier 3 PostgreSQL row lock (<c>ORDER BY id FOR UPDATE</c>) on scheduled notifications by primary key.

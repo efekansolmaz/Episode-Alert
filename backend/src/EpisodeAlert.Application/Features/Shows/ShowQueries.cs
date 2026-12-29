@@ -676,31 +676,8 @@ public sealed class WatchlistService(
         DateTimeOffset now,
         CancellationToken ct)
     {
-        var lockedIds = await db.LockPendingShowNotificationIdsAsync(userId, showId, ct);
-        List<ScheduledNotification> pendingScheduled;
-        if (lockedIds is not null)
-        {
-            pendingScheduled = lockedIds.Count == 0
-                ? []
-                : await db.ScheduledNotifications
-                    .Where(s => lockedIds.Contains(s.Id) && s.Status == ScheduledNotificationStatus.Pending)
-                    .OrderBy(s => s.Id)
-                    .ToListAsync(ct);
-        }
-        else
-        {
-            pendingScheduled = await db.ScheduledNotifications
-                .Where(s => s.UserId == userId &&
-                            s.Status == ScheduledNotificationStatus.Pending &&
-                            s.EpisodeRelease!.Episode!.ShowId == showId)
-                .OrderBy(s => s.Id)
-                .ToListAsync(ct);
-        }
-        foreach (var p in pendingScheduled)
-        {
-            p.Cancel(reason, now);
-        }
-
+        // Strict global lock order (Option A): Tier 3a (notification_outbox ORDER BY id) -> Tier 3d (scheduled_notifications ORDER BY id).
+        // Active Processing outbox rows remain untouched and are governed by dispatcher lease/eligibility safeguards.
         var lockedOutboxIds = await db.LockPendingShowOutboxIdsAsync(userId, showId, ct);
         List<NotificationOutboxMessage> pendingOutbox;
         if (lockedOutboxIds is not null)
@@ -722,35 +699,56 @@ public sealed class WatchlistService(
                 .ToListAsync(ct);
         }
 
-        if (pendingOutbox.Count == 0)
+        var deliveredOutboxIds = new HashSet<Guid>();
+        var linkedSnIds = new List<Guid>();
+        if (pendingOutbox.Count > 0)
         {
-            return;
-        }
+            var outboxIds = pendingOutbox.Select(o => o.Id).ToList();
+            deliveredOutboxIds = (await db.NotificationHistory.AsNoTracking()
+                    .Where(h => outboxIds.Contains(h.OutboxId) && h.DeliveryStatus == DeliveryStatus.Delivered)
+                    .Select(h => h.OutboxId)
+                    .Distinct()
+                    .ToListAsync(ct))
+                .ToHashSet();
 
-        var outboxIds = pendingOutbox.Select(o => o.Id).ToList();
-        var deliveredOutboxIds = (await db.NotificationHistory.AsNoTracking()
-                .Where(h => outboxIds.Contains(h.OutboxId) && h.DeliveryStatus == DeliveryStatus.Delivered)
-                .Select(h => h.OutboxId)
+            linkedSnIds = pendingOutbox
+                .Where(o => o.ScheduledNotificationId.HasValue)
+                .Select(o => o.ScheduledNotificationId!.Value)
                 .Distinct()
-                .ToListAsync(ct))
-            .ToHashSet();
-
-        var linkedSnIds = pendingOutbox
-            .Where(o => o.ScheduledNotificationId.HasValue)
-            .Select(o => o.ScheduledNotificationId!.Value)
-            .Distinct()
-            .OrderBy(id => id)
-            .ToList();
-        if (linkedSnIds.Count > 0)
-        {
-            await db.LockScheduledNotificationIdsByIdsAsync(linkedSnIds, ct);
+                .OrderBy(id => id)
+                .ToList();
         }
 
-        var linkedSnById = linkedSnIds.Count == 0
-            ? []
-            : await db.ScheduledNotifications
-                .Where(s => linkedSnIds.Contains(s.Id))
+        // Single ascending Tier 3d lock pass over pending show notifications AND any outbox-linked scheduled notifications.
+        var lockedSnIds = await db.LockShowPendingAndLinkedNotificationIdsAsync(userId, showId, linkedSnIds, ct);
+        Dictionary<Guid, ScheduledNotification> snById;
+        if (lockedSnIds is not null)
+        {
+            snById = lockedSnIds.Count == 0
+                ? []
+                : await db.ScheduledNotifications
+                    .Where(s => lockedSnIds.Contains(s.Id))
+                    .OrderBy(s => s.Id)
+                    .ToDictionaryAsync(s => s.Id, ct);
+        }
+        else
+        {
+            var linkedSet = linkedSnIds.ToHashSet();
+            snById = await db.ScheduledNotifications
+                .Where(s => s.UserId == userId &&
+                            ((s.Status == ScheduledNotificationStatus.Pending && s.EpisodeRelease!.Episode!.ShowId == showId) ||
+                             linkedSet.Contains(s.Id)))
+                .OrderBy(s => s.Id)
                 .ToDictionaryAsync(s => s.Id, ct);
+        }
+
+        foreach (var sn in snById.Values)
+        {
+            if (sn.Status == ScheduledNotificationStatus.Pending)
+            {
+                sn.Cancel(reason, now);
+            }
+        }
 
         foreach (var outbox in pendingOutbox)
         {
@@ -758,21 +756,20 @@ public sealed class WatchlistService(
             outbox.ProcessedAt = now;
             outbox.LastError = $"Suppressed ({reason})";
 
-            if (outbox.ScheduledNotificationId is { } snId && linkedSnById.TryGetValue(snId, out var sn))
+            if (outbox.ScheduledNotificationId is { } snId && snById.TryGetValue(snId, out var sn))
             {
-                if (sn.Status is not (ScheduledNotificationStatus.Pending or ScheduledNotificationStatus.Enqueued))
-                {
-                    continue;
-                }
-
                 if (deliveredOutboxIds.Contains(outbox.Id))
                 {
-                    sn.Status = ScheduledNotificationStatus.Sent;
-                    sn.CancelReason = reason;
-                    sn.ProcessedAt = now;
-                    sn.UpdatedAt = now;
+                    if (sn.Status is ScheduledNotificationStatus.Pending or ScheduledNotificationStatus.Enqueued ||
+                        (sn.Status == ScheduledNotificationStatus.Cancelled && sn.CancelReason == reason))
+                    {
+                        sn.Status = ScheduledNotificationStatus.Sent;
+                        sn.CancelReason = reason;
+                        sn.ProcessedAt = now;
+                        sn.UpdatedAt = now;
+                    }
                 }
-                else
+                else if (sn.Status is ScheduledNotificationStatus.Pending or ScheduledNotificationStatus.Enqueued)
                 {
                     sn.Cancel(reason, now);
                 }

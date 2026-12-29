@@ -33,10 +33,50 @@ public sealed class EmailNotificationOptions
     /// <summary>Initial cooldown in seconds for the operational SMTP config/auth circuit breaker (clamped 30..3600).</summary>
     public int ConfigFailureCooldownSeconds { get; set; } = 300;
 
+    /// <summary>Consecutive transient SMTP/network failures in a single Closed generation before opening the breaker (clamped 1..50).</summary>
+    public int TransientCircuitBreakerThreshold { get; set; } = 5;
+
+    /// <summary>Per-SMTP-command socket timeout in seconds (clamped 2..15).</summary>
+    public int SmtpOperationTimeoutSeconds { get; set; } = 8;
+
+    /// <summary>Total wall-clock timeout per email send in seconds (clamped 4..20, at least SmtpOperationTimeoutSeconds).</summary>
+    public int PerMessageTimeoutSeconds { get; set; } = 12;
+
+    /// <summary>Half-open probe lease TTL in seconds before an abandoned probe may be taken over (clamped 15..300).</summary>
+    public int HalfOpenProbeLeaseSeconds { get; set; } = 60;
+
+    /// <summary>Dedicated email outbox worker poll interval in seconds (clamped 1..60).</summary>
+    public int EmailWorkerPollSeconds { get; set; } = 5;
+
+    /// <summary>Email outbox batch admission budget in seconds; never cancels an in-flight SMTP send (clamped 5..60, at least PerMessageTimeoutSeconds).</summary>
+    public int EmailWorkerAdmissionBudgetSeconds { get; set; } = 15;
+
+    /// <summary>Maximum number of email outbox rows claimed per poll iteration (clamped 1..100).</summary>
+    public int EmailWorkerBatchSize { get; set; } = 20;
+
+    /// <summary>Dedicated email verification token lifetime in hours (clamped 1..72). Does not affect password-reset tokens (1h).</summary>
+    public int EmailVerificationTokenLifetimeHours { get; set; } = 24;
+
     public bool GetRequireVerifiedEmail(bool isProduction) => RequireVerifiedEmail ?? isProduction;
     public TimeSpan GetMaxUnavailableDeferralWindow() => TimeSpan.FromHours(Math.Clamp(MaxUnavailableDeferralHours, 1, 72));
     public int GetMaxConsecutivePermanentFailures() => Math.Clamp(MaxConsecutivePermanentFailures, 1, 20);
     public TimeSpan GetConfigFailureCooldown() => TimeSpan.FromSeconds(Math.Clamp(ConfigFailureCooldownSeconds, 30, 3600));
+    public int GetTransientCircuitBreakerThreshold() => Math.Clamp(TransientCircuitBreakerThreshold, 1, 50);
+    public TimeSpan GetSmtpOperationTimeout() => TimeSpan.FromSeconds(Math.Clamp(SmtpOperationTimeoutSeconds, 2, 15));
+    public TimeSpan GetPerMessageTimeout()
+    {
+        var op = Math.Clamp(SmtpOperationTimeoutSeconds, 2, 15);
+        return TimeSpan.FromSeconds(Math.Max(op, Math.Clamp(PerMessageTimeoutSeconds, 4, 20)));
+    }
+    public TimeSpan GetHalfOpenProbeLeaseDuration() => TimeSpan.FromSeconds(Math.Clamp(HalfOpenProbeLeaseSeconds, 15, 300));
+    public TimeSpan GetEmailWorkerPollInterval() => TimeSpan.FromSeconds(Math.Clamp(EmailWorkerPollSeconds, 1, 60));
+    public TimeSpan GetEmailWorkerAdmissionBudget()
+    {
+        var msg = (int)GetPerMessageTimeout().TotalSeconds;
+        return TimeSpan.FromSeconds(Math.Max(msg, Math.Clamp(EmailWorkerAdmissionBudgetSeconds, 5, 60)));
+    }
+    public int GetEmailWorkerBatchSize() => Math.Clamp(EmailWorkerBatchSize, 1, 100);
+    public TimeSpan GetEmailVerificationTokenLifetime() => TimeSpan.FromHours(Math.Clamp(EmailVerificationTokenLifetimeHours, 1, 72));
 }
 
 /// <summary>
@@ -307,7 +347,7 @@ public sealed record SmtpConfigurationValidationResult(SmtpConfigurationStatus S
 /// <summary>
 /// Evaluates notification-email operational readiness without failing startup or exposing SMTP secrets.
 /// </summary>
-public sealed class EmailNotificationConfig : IEmailNotificationConfig
+public sealed class EmailNotificationConfig : IEmailNotificationConfig, IEmailNotificationRuntimeOptions
 {
     private readonly IOptionsMonitor<EmailNotificationOptions> _emailOptions;
     private readonly IOptionsMonitor<NotificationSmtpOptions> _smtpOptions;
@@ -360,6 +400,22 @@ public sealed class EmailNotificationConfig : IEmailNotificationConfig
     public int MaxConsecutivePermanentFailures => _emailOptions.CurrentValue.GetMaxConsecutivePermanentFailures();
 
     public TimeSpan ConfigFailureCooldown => _emailOptions.CurrentValue.GetConfigFailureCooldown();
+
+    public int TransientCircuitBreakerThreshold => _emailOptions.CurrentValue.GetTransientCircuitBreakerThreshold();
+
+    public TimeSpan SmtpOperationTimeout => _emailOptions.CurrentValue.GetSmtpOperationTimeout();
+
+    public TimeSpan PerMessageTimeout => _emailOptions.CurrentValue.GetPerMessageTimeout();
+
+    public TimeSpan HalfOpenProbeLeaseDuration => _emailOptions.CurrentValue.GetHalfOpenProbeLeaseDuration();
+
+    public TimeSpan EmailWorkerPollInterval => _emailOptions.CurrentValue.GetEmailWorkerPollInterval();
+
+    public TimeSpan EmailWorkerAdmissionBudget => _emailOptions.CurrentValue.GetEmailWorkerAdmissionBudget();
+
+    public int EmailWorkerBatchSize => _emailOptions.CurrentValue.GetEmailWorkerBatchSize();
+
+    public TimeSpan EmailVerificationTokenLifetime => _emailOptions.CurrentValue.GetEmailVerificationTokenLifetime();
 
     private SmtpConfigurationValidationResult EvaluateValidation()
     {

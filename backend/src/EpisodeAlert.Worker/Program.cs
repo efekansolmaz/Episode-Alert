@@ -37,6 +37,7 @@ if (builder.Configuration.GetValue("Hangfire:Enabled", true))
     builder.Services.AddHangfireServer(o => o.WorkerCount = Math.Clamp(Environment.ProcessorCount, 2, 8));
 }
 builder.Services.AddHostedService<WorkerCoordinatorService>();
+builder.Services.AddHostedService<EmailOutboxWorkerService>();
 
 var app = builder.Build();
 
