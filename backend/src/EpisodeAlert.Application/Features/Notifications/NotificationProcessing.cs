@@ -398,9 +398,16 @@ public sealed class ReleaseEventNotifier(
 
             var contextsByUser = await contexts.LoadBatchAsync(chunkIds, ct);
 
-            var candidateKeys = chunkIds.Select(userId => type == NotificationType.Aired
-                ? NotificationKeys.Aired(userId, episode.Id)
-                : NotificationKeys.ReleaseChanged(userId, release.Id, release.ScheduledAtUtc)).ToList();
+            var candidateKeys = chunkIds.SelectMany(userId =>
+            {
+                var baseKey = type == NotificationType.Aired
+                    ? NotificationKeys.Aired(userId, episode.Id)
+                    : NotificationKeys.ReleaseChanged(userId, release.Id, release.ScheduledAtUtc);
+                var emailKey = type == NotificationType.Aired
+                    ? NotificationKeys.AiredEmail(userId, episode.Id)
+                    : NotificationKeys.ReleaseChangedEmail(userId, release.Id, release.ScheduledAtUtc);
+                return new[] { baseKey, emailKey };
+            }).ToList();
 
             var existingKeys = (await db.ScheduledNotifications.AsNoTracking()
                 .Where(s => candidateKeys.Contains(s.IdempotencyKey))
@@ -433,28 +440,49 @@ public sealed class ReleaseEventNotifier(
                     continue;
                 }
 
+                var due = ctx.QuietHours is { } qh ? qh.DeferToEnd(now, ctx.TimeZone) : now;
                 var key = type == NotificationType.Aired
                     ? NotificationKeys.Aired(userId, episode.Id)
                     : NotificationKeys.ReleaseChanged(userId, release.Id, release.ScheduledAtUtc);
-                if (!existingKeys.Add(key))
+                if (existingKeys.Add(key))
                 {
-                    continue;
+                    chunkNotifications.Add(new ScheduledNotification
+                    {
+                        UserId = userId,
+                        EpisodeReleaseId = release.Id,
+                        NotificationType = type,
+                        Channel = prefs.PreferredChannels.Contains(NotificationChannel.WebPush) ? NotificationChannel.WebPush : NotificationChannel.InApp,
+                        DueAtUtc = due,
+                        ReleaseScheduledAtUtc = release.ScheduledAtUtc,
+                        IdempotencyKey = key,
+                        CreatedAt = now,
+                        UpdatedAt = now,
+                    });
                 }
 
-                var due = ctx.QuietHours is { } qh ? qh.DeferToEnd(now, ctx.TimeZone) : now;
-                var notification = new ScheduledNotification
+                if (prefs.PreferredChannels.Contains(NotificationChannel.Email) &&
+                    prefs.EmailUnsubscribedAt is null &&
+                    prefs.EmailDeliverySuppressedAt is null)
                 {
-                    UserId = userId,
-                    EpisodeReleaseId = release.Id,
-                    NotificationType = type,
-                    Channel = prefs.PreferredChannels.Contains(NotificationChannel.WebPush) ? NotificationChannel.WebPush : NotificationChannel.InApp,
-                    DueAtUtc = due,
-                    ReleaseScheduledAtUtc = release.ScheduledAtUtc,
-                    IdempotencyKey = key,
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                };
-                chunkNotifications.Add(notification);
+                    var emailKey = type == NotificationType.Aired
+                        ? NotificationKeys.AiredEmail(userId, episode.Id)
+                        : NotificationKeys.ReleaseChangedEmail(userId, release.Id, release.ScheduledAtUtc);
+                    if (existingKeys.Add(emailKey))
+                    {
+                        chunkNotifications.Add(new ScheduledNotification
+                        {
+                            UserId = userId,
+                            EpisodeReleaseId = release.Id,
+                            NotificationType = type,
+                            Channel = NotificationChannel.Email,
+                            DueAtUtc = due,
+                            ReleaseScheduledAtUtc = release.ScheduledAtUtc,
+                            IdempotencyKey = emailKey,
+                            CreatedAt = now,
+                            UpdatedAt = now,
+                        });
+                    }
+                }
             }
 
             if (chunkNotifications.Count > 0)
@@ -611,7 +639,8 @@ public sealed class DueNotificationProcessor(
     TimeProvider clock,
     ILogger<DueNotificationProcessor> logger,
     EpisodeAlertMetrics? metrics = null,
-    IServiceScopeFactory? scopeFactory = null)
+    IServiceScopeFactory? scopeFactory = null,
+    IEmailNotificationConfig? emailConfig = null)
 {
     /// <summary>Optional test hook invoked per item inside its isolated evaluation boundary.</summary>
     internal Action<ScheduledNotification>? BeforeEvaluateItem { get; set; }
@@ -638,6 +667,12 @@ public sealed class DueNotificationProcessor(
         var prefsByUser = await db.NotificationPreferences.AsNoTracking()
             .Where(p => userIds.Contains(p.UserId))
             .ToDictionaryAsync(p => p.UserId, ct);
+        var emailUserIds = due.Where(s => s.Channel == NotificationChannel.Email).Select(s => s.UserId).Distinct().ToList();
+        var emailUserInfos = emailUserIds.Count == 0
+            ? new Dictionary<Guid, UserInfo>()
+            : await db.UserInfos.AsNoTracking()
+                .Where(u => emailUserIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, ct);
         var showIds = due
             .Where(s => s.EpisodeRelease?.Episode is not null)
             .Select(s => s.EpisodeRelease!.Episode!.ShowId)
@@ -691,6 +726,8 @@ public sealed class DueNotificationProcessor(
                     sn,
                     ctx,
                     prefsByUser.GetValueOrDefault(sn.UserId),
+                    emailUserInfos.GetValueOrDefault(sn.UserId),
+                    emailConfig,
                     userShowsByPair,
                     watchedPairs,
                     existsInOutbox: !alreadyInOutbox.Add(sn.IdempotencyKey),
@@ -803,7 +840,7 @@ public sealed class DueNotificationProcessor(
                 else
                 {
                     logger.LogWarning(ex, "Batch outbox persistence failed for {Count} notifications; falling back to isolated per-item processing", healthyIds.Count);
-                    enqueued = await ProcessFallbackIndividuallyAsync(healthyIds, contextsByUser, prefsByUser, userShowsByPair, watchedPairs, now, ct);
+                    enqueued = await ProcessFallbackIndividuallyAsync(healthyIds, contextsByUser, prefsByUser, emailUserInfos, userShowsByPair, watchedPairs, now, ct);
                 }
             }
             finally
@@ -849,6 +886,7 @@ public sealed class DueNotificationProcessor(
         IReadOnlyList<Guid> claimedIds,
         IReadOnlyDictionary<Guid, UserContext> contextsByUser,
         IReadOnlyDictionary<Guid, NotificationPreferences> prefsByUser,
+        IReadOnlyDictionary<Guid, UserInfo> emailUserInfos,
         IReadOnlyDictionary<(Guid UserId, Guid ShowId), (TrackingStatus TrackingStatus, bool NotificationsMuted)> userShowsByPair,
         IReadOnlySet<(Guid UserId, Guid EpisodeId)> watchedPairs,
         DateTimeOffset now,
@@ -865,12 +903,12 @@ public sealed class DueNotificationProcessor(
                     await using var scope = scopeFactory.CreateAsyncScope();
                     var itemDb = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
                     var itemContexts = scope.ServiceProvider.GetRequiredService<UserContextLoader>();
-                    enqueued += await ProcessOneFallbackItemAsync(itemDb, itemContexts, id, contextsByUser, prefsByUser, userShowsByPair, watchedPairs, now, ct);
+                    enqueued += await ProcessOneFallbackItemAsync(itemDb, itemContexts, id, contextsByUser, prefsByUser, emailUserInfos, userShowsByPair, watchedPairs, now, ct);
                 }
                 else
                 {
                     db.ClearChangeTracker();
-                    enqueued += await ProcessOneFallbackItemAsync(db, contexts, id, contextsByUser, prefsByUser, userShowsByPair, watchedPairs, now, ct);
+                    enqueued += await ProcessOneFallbackItemAsync(db, contexts, id, contextsByUser, prefsByUser, emailUserInfos, userShowsByPair, watchedPairs, now, ct);
                     db.ClearChangeTracker();
                 }
             }
@@ -896,6 +934,7 @@ public sealed class DueNotificationProcessor(
         Guid scheduledNotificationId,
         IReadOnlyDictionary<Guid, UserContext> contextsByUser,
         IReadOnlyDictionary<Guid, NotificationPreferences> prefsByUser,
+        IReadOnlyDictionary<Guid, UserInfo> emailUserInfos,
         IReadOnlyDictionary<(Guid UserId, Guid ShowId), (TrackingStatus TrackingStatus, bool NotificationsMuted)> userShowsByPair,
         IReadOnlySet<(Guid UserId, Guid EpisodeId)> watchedPairs,
         DateTimeOffset now,
@@ -966,6 +1005,8 @@ public sealed class DueNotificationProcessor(
                 sn,
                 ctx,
                 prefsByUser.GetValueOrDefault(sn.UserId),
+                emailUserInfos.GetValueOrDefault(sn.UserId),
+                emailConfig,
                 userShowsByPair,
                 watchedPairs,
                 existsInOutbox,
@@ -1188,6 +1229,8 @@ public sealed class DueNotificationProcessor(
         ScheduledNotification sn,
         UserContext ctx,
         NotificationPreferences? prefs,
+        UserInfo? emailUserInfo,
+        IEmailNotificationConfig? emailConfig,
         IReadOnlyDictionary<(Guid UserId, Guid ShowId), (TrackingStatus TrackingStatus, bool NotificationsMuted)> userShowsByPair,
         IReadOnlySet<(Guid UserId, Guid EpisodeId)> watchedPairs,
         bool existsInOutbox,
@@ -1216,6 +1259,30 @@ public sealed class DueNotificationProcessor(
         {
             sn.Cancel(ShowNotificationPolicy.ReasonNotificationsDisabled, now);
             return ("cancelled", null);
+        }
+        if (sn.Channel == NotificationChannel.Email)
+        {
+            if (prefs?.EmailUnsubscribedAt is not null)
+            {
+                sn.Cancel(ShowNotificationPolicy.ReasonEmailUnsubscribed, now);
+                return ("cancelled", null);
+            }
+            if (prefs?.EmailDeliverySuppressedAt is not null)
+            {
+                sn.Cancel(ShowNotificationPolicy.ReasonEmailSuppressed, now);
+                return ("cancelled", null);
+            }
+            if (emailConfig?.RequireVerifiedEmail == true && emailUserInfo is { EmailConfirmed: false })
+            {
+                sn.Cancel(ShowNotificationPolicy.ReasonEmailUnverified, now);
+                return ("cancelled", null);
+            }
+            if (sn.NotificationType is NotificationType.Aired or NotificationType.ReleaseChanged &&
+                (prefs is null || !prefs.PreferredChannels.Contains(NotificationChannel.Email)))
+            {
+                sn.Cancel(ShowNotificationPolicy.ReasonEmailDisabled, now);
+                return ("cancelled", null);
+            }
         }
         if (sn.NotificationType is NotificationType.UpcomingReminder or NotificationType.Aired &&
             watchedPairs.Contains((sn.UserId, episode.Id)))
@@ -1952,6 +2019,7 @@ public sealed class OutboxDispatcher(
     {
         NotificationChannel.InApp => "in_app",
         NotificationChannel.WebPush => "web_push",
+        NotificationChannel.Email => "email",
         _ => "unknown",
     };
 

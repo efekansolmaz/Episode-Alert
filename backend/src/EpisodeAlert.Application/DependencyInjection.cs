@@ -44,6 +44,8 @@ public static class DependencyInjection
         services.AddScoped<ReleaseEventNotifier>();
         services.AddScoped<DueNotificationProcessor>();
         services.AddScoped<OutboxDispatcher>();
+        services.AddSingleton<NotificationEmailTemplateRenderer>();
+        services.AddScoped<EmailOutboxDispatcher>();
         services.AddScoped<AvailabilitySyncService>();
         services.AddScoped<ScheduleSyncService>();
         services.AddScoped<FollowedShowsSyncService>();

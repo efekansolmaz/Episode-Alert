@@ -1156,6 +1156,86 @@ namespace EpisodeAlert.Infrastructure.Persistence.Migrations
                     b.ToTable("show_external_ids", (string)null);
                 });
 
+            modelBuilder.Entity("EpisodeAlert.Domain.Entities.SmtpCircuitBreakerState", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("consecutive_failures");
+
+                    b.Property<DateTimeOffset?>("CooldownUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cooldown_until");
+
+                    b.Property<string>("HalfOpenProbeOwner")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("half_open_probe_owner");
+
+                    b.Property<DateTimeOffset?>("HalfOpenProbeStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("half_open_probe_started_at");
+
+                    b.Property<string>("LastFailureCategory")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("last_failure_category");
+
+                    b.Property<DateTimeOffset?>("OpenedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("opened_at");
+
+                    b.Property<long>("ResetEpoch")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("reset_epoch");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.Property<long>("StateGeneration")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("state_generation");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("version");
+
+                    b.HasKey("Name")
+                        .HasName("pk_smtp_circuit_breaker_states");
+
+                    b.ToTable("smtp_circuit_breaker_states", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_consecutive_failures", "consecutive_failures >= 0");
+
+                            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_reset_epoch", "reset_epoch >= 0");
+
+                            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_state", "state IN ('closed', 'open', 'half_open')");
+
+                            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_state_generation", "state_generation >= 0");
+
+                            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_version", "version >= 0");
+                        });
+                });
+
             modelBuilder.Entity("EpisodeAlert.Domain.Entities.StreamingPlatform", b =>
                 {
                     b.Property<Guid>("Id")

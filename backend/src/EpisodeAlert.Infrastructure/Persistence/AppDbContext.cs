@@ -49,6 +49,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<UserCalendarFeed> UserCalendarFeeds => Set<UserCalendarFeed>();
     public DbSet<UserStreamingService> UserStreamingServices => Set<UserStreamingService>();
+    public DbSet<SmtpCircuitBreakerState> SmtpCircuitBreakerStates => Set<SmtpCircuitBreakerState>();
     public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
 
     public IQueryable<UserInfo> UserInfos =>
@@ -307,6 +308,104 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 FOR UPDATE
                 """)
             .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>?> LockShowPendingAndLinkedNotificationIdsAsync(
+        Guid userId,
+        Guid showId,
+        IReadOnlyCollection<Guid> linkedScheduledNotificationIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsNpgsql())
+        {
+            return null;
+        }
+
+        if (Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("LockShowPendingAndLinkedNotificationIdsAsync requires an active database transaction.");
+        }
+
+        var orderedLinked = linkedScheduledNotificationIds.Distinct().OrderBy(id => id).ToArray();
+        if (orderedLinked.Length == 0)
+        {
+            return await Database.SqlQuery<Guid>(
+                    $"""
+                    SELECT s.id AS "Value"
+                    FROM scheduled_notifications s
+                    WHERE s.user_id = {userId}
+                      AND s.status = 'pending'
+                      AND EXISTS (
+                          SELECT 1
+                          FROM episode_releases r
+                          INNER JOIN episodes e ON e.id = r.episode_id
+                          WHERE r.id = s.episode_release_id
+                            AND e.show_id = {showId}
+                      )
+                    ORDER BY s.id
+                    FOR UPDATE OF s
+                    """)
+                .ToListAsync(cancellationToken);
+        }
+
+        return await Database.SqlQuery<Guid>(
+                $"""
+                SELECT s.id AS "Value"
+                FROM scheduled_notifications s
+                WHERE s.user_id = {userId}
+                  AND (
+                      (s.status = 'pending' AND EXISTS (
+                          SELECT 1
+                          FROM episode_releases r
+                          INNER JOIN episodes e ON e.id = r.episode_id
+                          WHERE r.id = s.episode_release_id
+                            AND e.show_id = {showId}
+                      ))
+                      OR s.id = ANY({orderedLinked})
+                  )
+                ORDER BY s.id
+                FOR UPDATE OF s
+                """)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> EnsureAndLockNotificationPreferencesAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsNpgsql())
+        {
+            return null;
+        }
+
+        if (Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("EnsureAndLockNotificationPreferencesAsync requires an active database transaction.");
+        }
+
+        var newId = Guid.CreateVersion7();
+        await Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO notification_preferences (
+                id, user_id, enabled, preferred_channels, aired_notifications_enabled, release_change_notifications_enabled, email_failure_count
+            )
+            VALUES (
+                {newId}, {userId}, TRUE, ARRAY['in_app']::text[], TRUE, TRUE, 0
+            )
+            ON CONFLICT (user_id) DO NOTHING
+            """,
+            cancellationToken);
+
+        var lockedIds = await Database.SqlQuery<Guid>(
+                $"""
+                SELECT id AS "Value"
+                FROM notification_preferences
+                WHERE user_id = {userId}
+                FOR UPDATE
+                """)
+            .ToListAsync(cancellationToken);
+
+        return lockedIds.Count > 0 ? lockedIds[0] : null;
     }
 
     /// <inheritdoc />

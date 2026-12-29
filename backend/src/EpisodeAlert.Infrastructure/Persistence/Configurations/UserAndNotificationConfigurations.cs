@@ -263,3 +263,27 @@ public sealed class ReleaseEventConfiguration : IEntityTypeConfiguration<Release
         b.HasOne(x => x.EpisodeRelease).WithMany().HasForeignKey(x => x.EpisodeReleaseId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public sealed class SmtpCircuitBreakerStateConfiguration : IEntityTypeConfiguration<SmtpCircuitBreakerState>
+{
+    public void Configure(EntityTypeBuilder<SmtpCircuitBreakerState> b)
+    {
+        b.ToTable("smtp_circuit_breaker_states", t =>
+        {
+            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_state", "state IN ('closed', 'open', 'half_open')");
+            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_consecutive_failures", "consecutive_failures >= 0");
+            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_reset_epoch", "reset_epoch >= 0");
+            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_state_generation", "state_generation >= 0");
+            t.HasCheckConstraint("ck_smtp_circuit_breaker_states_version", "version >= 0");
+        });
+        b.HasKey(x => x.Name);
+        b.Property(x => x.Name).HasMaxLength(64).IsRequired();
+        b.Property(x => x.State).HasMaxLength(16).IsRequired();
+        b.Property(x => x.ConsecutiveFailures).HasDefaultValue(0);
+        b.Property(x => x.LastFailureCategory).HasMaxLength(64);
+        b.Property(x => x.HalfOpenProbeOwner).HasMaxLength(128);
+        b.Property(x => x.ResetEpoch).HasDefaultValue(0L);
+        b.Property(x => x.StateGeneration).HasDefaultValue(0L);
+        b.Property(x => x.Version).HasDefaultValue(0L);
+    }
+}

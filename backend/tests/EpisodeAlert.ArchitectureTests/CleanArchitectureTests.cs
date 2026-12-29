@@ -128,4 +128,23 @@ public sealed class CleanArchitectureTests
         dotNet10PatchVersions.Should().ContainSingle(
             "all Microsoft.AspNetCore/EntityFrameworkCore/Extensions 10.0.x packages must share one consistent patch version");
     }
+
+    [Fact]
+    public void Non_Infrastructure_Assemblies_Must_Not_Depend_On_MailKit_Or_MimeKit()
+    {
+        foreach (var (name, assembly) in new[]
+        {
+            ("Domain", Domain),
+            ("Application", Application),
+            ("API", Api),
+            ("Worker", Worker),
+        })
+        {
+            var result = Types.InAssembly(assembly)
+                .ShouldNot()
+                .HaveDependencyOnAny("MailKit", "MimeKit")
+                .GetResult();
+            result.IsSuccessful.Should().BeTrue($"{name} must remain decoupled from MailKit and MimeKit");
+        }
+    }
 }

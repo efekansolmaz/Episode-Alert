@@ -67,7 +67,9 @@ public static class DependencyInjection
             .Configure(options => NotificationSmtpOptions.BindFromConfiguration(configuration, options));
         services.AddSingleton<IOptionsChangeTokenSource<NotificationSmtpOptions>>(
             new ConfigurationChangeTokenSource<NotificationSmtpOptions>(configuration));
-        services.AddSingleton<IEmailNotificationConfig, EmailNotificationConfig>();
+        services.AddSingleton<EmailNotificationConfig>();
+        services.AddSingleton<IEmailNotificationConfig>(sp => sp.GetRequiredService<EmailNotificationConfig>());
+        services.AddSingleton<IEmailNotificationRuntimeOptions>(sp => sp.GetRequiredService<EmailNotificationConfig>());
         services.Configure<ProviderOptions>(configuration.GetSection(ProviderOptions.Section));
         services.Configure<TmdbOptions>(configuration.GetSection(TmdbOptions.Section));
         services.Configure<WebPushOptions>(configuration.GetSection(WebPushOptions.Section));
@@ -104,14 +106,23 @@ public static class DependencyInjection
                 options.Lockout.AllowedForNewUsers = true;
                 options.Lockout.MaxFailedAccessAttempts = 8;
                 options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(10);
+                options.Tokens.EmailConfirmationTokenProvider = EmailVerificationDataProtectionTokenProvider<ApplicationUser>.ProviderName;
             })
             .AddEntityFrameworkStores<AppDbContext>()
-            .AddDefaultTokenProviders();
+            .AddDefaultTokenProviders()
+            .AddTokenProvider<EmailVerificationDataProtectionTokenProvider<ApplicationUser>>(
+                EmailVerificationDataProtectionTokenProvider<ApplicationUser>.ProviderName);
 
         services.Configure<DataProtectionTokenProviderOptions>(options =>
         {
             options.TokenLifespan = TimeSpan.FromHours(1);
         });
+        services.AddOptions<EmailVerificationTokenProviderOptions>()
+            .Configure<IOptions<EmailNotificationOptions>>((options, emailOptions) =>
+            {
+                options.Name = EmailVerificationDataProtectionTokenProvider<ApplicationUser>.ProviderName;
+                options.TokenLifespan = emailOptions.Value.GetEmailVerificationTokenLifetime();
+            });
 
         services.AddScoped<IAuthService, AuthService>();
         services.AddSingleton<IEmailSender, EmailSender>();
@@ -335,9 +346,23 @@ public static class DependencyInjection
 
     private static void AddNotifications(IServiceCollection services)
     {
-        services.AddScoped<IOutboxStore, OutboxStore>();
+        services.AddScoped<OutboxStore>();
+        services.AddScoped<IOutboxStore>(sp => sp.GetRequiredService<OutboxStore>());
+        services.AddScoped<IEmailOutboxStore>(sp => sp.GetRequiredService<OutboxStore>());
         services.AddScoped<IScheduledNotificationStore, ScheduledNotificationStore>();
         services.AddScoped<IReleaseEventStore, ReleaseEventStore>();
+        services.AddSingleton<IAppPublicUrlProvider, AppPublicUrlProvider>();
+        services.AddSingleton<IMailKitSmtpClientFactory, MailKitSmtpClientFactory>();
+        services.AddSingleton<INotificationEmailTransport>(sp => new MailKitNotificationEmailTransport(
+            sp.GetRequiredService<IOptionsMonitor<NotificationSmtpOptions>>(),
+            sp.GetRequiredService<IEmailNotificationRuntimeOptions>(),
+            sp.GetRequiredService<IHostEnvironment>(),
+            sp.GetRequiredService<IMailKitSmtpClientFactory>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MailKitNotificationEmailTransport>>()));
+        services.AddSingleton<ISmtpCircuitBreaker, PostgresSmtpCircuitBreaker>();
+        services.AddSingleton<IEmailDeliveryAvailabilityService, EmailDeliveryAvailabilityService>();
+        services.AddScoped<IEmailVerificationSender, EmailVerificationSender>();
         services.AddScoped<PushKeyProvider>();
         services.AddScoped<IPushConfiguration>(sp => sp.GetRequiredService<PushKeyProvider>());
         services.AddHttpClient<PushServiceClient>(client =>
