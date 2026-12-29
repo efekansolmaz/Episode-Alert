@@ -130,10 +130,13 @@ public sealed class NotificationPreferencesConfiguration : IEntityTypeConfigurat
 {
     public void Configure(EntityTypeBuilder<NotificationPreferences> b)
     {
-        b.ToTable("notification_preferences");
+        b.ToTable("notification_preferences", t =>
+            t.HasCheckConstraint("ck_notification_preferences_email_failure_count", "email_failure_count >= 0"));
         b.HasIndex(x => x.UserId).IsUnique();
         b.PrimitiveCollection(x => x.PreferredChannels).HasColumnType("text[]")
             .ElementType().HasConversion(typeof(SnakeCaseEnumConverter<NotificationChannel>));
+        b.Property(x => x.EmailFailureCount).HasDefaultValue(0);
+        b.Property(x => x.EmailDeliverySuppressionReason).HasMaxLength(64);
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 }

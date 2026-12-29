@@ -17,7 +17,7 @@ public enum TrackingStatus { Watching, PlanToWatch, Completed, Paused, Dropped }
 
 public enum AvailabilityType { Flatrate, Free, Ads, Rent, Buy }
 
-public enum NotificationChannel { InApp, WebPush }
+public enum NotificationChannel { InApp, WebPush, Email }
 
 public enum NotificationType { UpcomingReminder, Aired, ReleaseChanged, Test }
 

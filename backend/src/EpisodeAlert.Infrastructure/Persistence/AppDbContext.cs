@@ -58,6 +58,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             Email = u.Email!,
             DisplayName = u.DisplayName,
             CreatedAt = u.CreatedAt,
+            EmailConfirmed = u.EmailConfirmed,
         });
 
     public void Detach(object entity) => Entry(entity).State = EntityState.Detached;

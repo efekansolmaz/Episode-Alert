@@ -40,7 +40,7 @@ public sealed class UserProfileService(IAppDbContext db, ICurrentUser currentUse
         var regions = await db.UserRegions.AsNoTracking().Where(r => r.UserId == userId)
             .OrderByDescending(r => r.IsPrimary).ThenBy(r => r.CountryCode)
             .Select(r => new UserRegionDto(r.CountryCode, r.IsPrimary)).ToListAsync(ct);
-        return new UserProfileDto(user.Id, user.Email, user.DisplayName, user.CreatedAt, ToDto(prefs), regions);
+        return new UserProfileDto(user.Id, user.Email, user.DisplayName, user.CreatedAt, ToDto(prefs), regions, user.EmailConfirmed);
     }
 
     public async Task<UserProfileDto> UpdatePreferencesAsync(PreferencesDto dto, CancellationToken ct)

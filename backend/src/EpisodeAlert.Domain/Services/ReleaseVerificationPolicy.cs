@@ -83,10 +83,17 @@ public static class NotificationKeys
 
     public static string Aired(Guid userId, Guid episodeId) => $"aired:{userId:N}:{episodeId:N}";
 
+    public static string AiredEmail(Guid userId, Guid episodeId) => $"aired:{userId:N}:{episodeId:N}:email";
+
     public static string ReleaseChanged(Guid userId, Guid releaseId, DateTimeOffset newReleaseAtUtc) =>
         $"chg:{userId:N}:{releaseId:N}:{newReleaseAtUtc.UtcTicks}";
 
+    public static string ReleaseChangedEmail(Guid userId, Guid releaseId, DateTimeOffset newReleaseAtUtc) =>
+        $"chg:{userId:N}:{releaseId:N}:{newReleaseAtUtc.UtcTicks}:email";
+
     public static string Test(Guid userId, Guid nonce) => $"test:{userId:N}:{nonce:N}";
+
+    public static string TestEmail(Guid userId, Guid nonce) => $"test:{userId:N}:{nonce:N}:email";
 
     public static string ReleaseEventAired(Guid episodeReleaseId) => $"release_evt:aired:{episodeReleaseId:N}";
 

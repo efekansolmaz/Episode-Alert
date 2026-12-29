@@ -13,6 +13,12 @@ public static class ShowNotificationPolicy
     public const string ReasonRuleRemoved = "rule_removed";
     public const string ReasonUnfollowed = "unfollowed";
     public const string ReasonAlreadyWatched = "already_watched";
+    public const string ReasonEmailDisabled = "email_disabled";
+    public const string ReasonEmailFeatureDisabled = "email_feature_disabled";
+    public const string ReasonEmailUnsubscribed = "email_unsubscribed";
+    public const string ReasonEmailUnverified = "email_unverified";
+    public const string ReasonEmailSuppressed = "email_suppressed";
+    public const string ReasonSmtpNotConfigured = "smtp_not_configured";
 
     public static bool IsNotifyingStatus(TrackingStatus status) => status == TrackingStatus.Watching;
 
@@ -34,7 +40,9 @@ public static class ShowNotificationPolicy
             or ReasonNotificationsDisabled
             or ReasonRuleChanged
             or ReasonRuleDisabled
-            or ReasonUnfollowed;
+            or ReasonUnfollowed
+            or ReasonEmailDisabled
+            or ReasonEmailSuppressed;
 
     /// <summary>Whether an inactive scheduled reminder may be reactivated for an eligible upcoming release.</summary>
     public static bool CanReactivate(ScheduledNotificationStatus status, string? cancelReason) =>
