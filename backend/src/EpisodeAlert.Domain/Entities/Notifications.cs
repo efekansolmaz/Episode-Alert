@@ -6,11 +6,161 @@ namespace EpisodeAlert.Domain.Entities;
 
 public class NotificationPreferences : Entity
 {
+    public const string ReasonPermanentBounce = "permanent_bounce";
+
     public Guid UserId { get; set; }
     public bool Enabled { get; set; } = true;
     public List<NotificationChannel> PreferredChannels { get; set; } = [NotificationChannel.InApp];
     public bool AiredNotificationsEnabled { get; set; } = true;
     public bool ReleaseChangeNotificationsEnabled { get; set; } = true;
+
+    /// <summary>Non-null when the user explicitly unsubscribed from email notifications. Cleared only by explicit resubscribe.</summary>
+    public DateTimeOffset? EmailUnsubscribedAt { get; set; }
+
+    /// <summary>Monotonic timestamp of the user's latest explicit email opt-in, unsubscribe, or resubscribe action.</summary>
+    public DateTimeOffset? EmailConsentUpdatedAt { get; set; }
+
+    /// <summary>Consecutive genuine recipient-specific permanent SMTP bounce count since the latest valid reset.</summary>
+    public int EmailFailureCount { get; set; }
+
+    /// <summary>Non-null when automated delivery suppression paused email notifications after hitting the bounce threshold.</summary>
+    public DateTimeOffset? EmailDeliverySuppressedAt { get; set; }
+
+    /// <summary>Bounded machine-readable reason for automated email delivery suppression (e.g., <c>permanent_bounce</c>).</summary>
+    public string? EmailDeliverySuppressionReason { get; set; }
+
+    /// <summary>Monotonic timestamp when the user explicitly cleared automated email delivery suppression.</summary>
+    public DateTimeOffset? EmailDeliverySuppressionClearedAt { get; set; }
+
+    /// <summary>
+    /// Monotonic <c>messageCreatedAt</c> watermark of the newest recorded recipient-specific permanent bounce.
+    /// Prevents older late SMTP 250 OK acceptances from resetting failures recorded by newer bounces.
+    /// </summary>
+    public DateTimeOffset? EmailLastPermanentFailureAt { get; set; }
+
+    /// <summary>
+    /// Monotonic <c>messageCreatedAt</c> watermark of the newest email message accepted (SMTP 250 OK) by the configured SMTP server.
+    /// Prevents older delayed permanent bounces from incrementing failures after a newer message was already accepted.
+    /// </summary>
+    public DateTimeOffset? EmailLastAcceptedMessageCreatedAt { get; set; }
+
+    /// <summary>
+    /// Monotonic processing/audit timestamp of the most recent successful SMTP 250 OK acceptance by the configured SMTP server.
+    /// Does NOT prove inbox delivery or recipient visibility.
+    /// </summary>
+    public DateTimeOffset? EmailLastDeliveredAt { get; set; }
+
+    public DateTimeOffset? GetEmailResetWatermark() =>
+        MaxNullable(EmailConsentUpdatedAt, EmailDeliverySuppressionClearedAt);
+
+    public DateTimeOffset? GetEmailBounceWatermark() =>
+        MaxNullable(GetEmailResetWatermark(), EmailLastAcceptedMessageCreatedAt);
+
+    public DateTimeOffset? GetEmailAcceptanceResetWatermark() =>
+        MaxNullable(GetEmailResetWatermark(), EmailLastPermanentFailureAt);
+
+    /// <summary>Strict <c>&gt;</c> eligibility check for a genuine recipient-specific permanent bounce.</summary>
+    public bool IsPermanentBounceEligible(DateTimeOffset messageCreatedAt)
+    {
+        var watermark = GetEmailBounceWatermark();
+        return watermark is null || messageCreatedAt > watermark.Value;
+    }
+
+    /// <summary>Strict <c>&gt;</c> eligibility check for resetting <see cref="EmailFailureCount"/> on SMTP 250 OK acceptance.</summary>
+    public bool IsAcceptanceEligibleToResetFailures(DateTimeOffset messageCreatedAt)
+    {
+        if (EmailDeliverySuppressedAt is not null)
+        {
+            return false;
+        }
+
+        var watermark = GetEmailAcceptanceResetWatermark();
+        return watermark is null || messageCreatedAt > watermark.Value;
+    }
+
+    /// <summary>Records an explicit consent timestamp monotonically without affecting delivery-health fields.</summary>
+    public void RecordEmailConsentUpdated(DateTimeOffset now) =>
+        EmailConsentUpdatedAt = MaxNullable(EmailConsentUpdatedAt, now);
+
+    /// <summary>Records an explicit email unsubscribe without modifying delivery-health suppression state.</summary>
+    public void MarkEmailUnsubscribed(DateTimeOffset now)
+    {
+        EmailUnsubscribedAt = MaxNullable(EmailUnsubscribedAt, now);
+        EmailConsentUpdatedAt = MaxNullable(EmailConsentUpdatedAt, now);
+    }
+
+    /// <summary>Records an explicit authenticated email resubscribe without clearing delivery-health suppression.</summary>
+    public void ResubscribeEmail(DateTimeOffset now)
+    {
+        EmailUnsubscribedAt = null;
+        EmailConsentUpdatedAt = MaxNullable(EmailConsentUpdatedAt, now);
+    }
+
+    /// <summary>
+    /// Explicitly clears automated delivery suppression and resets failure count.
+    /// Never modifies <see cref="EmailUnsubscribedAt"/> or <see cref="EmailConsentUpdatedAt"/>.
+    /// Preserves historical monotonic watermarks and advances <see cref="EmailDeliverySuppressionClearedAt"/> above them.
+    /// </summary>
+    public void ClearEmailDeliverySuppression(DateTimeOffset now)
+    {
+        var floor = MaxNullable(
+            MaxNullable(EmailDeliverySuppressionClearedAt, EmailLastPermanentFailureAt),
+            EmailLastAcceptedMessageCreatedAt);
+        EmailDeliverySuppressionClearedAt = MaxNullable(now, floor);
+        EmailFailureCount = 0;
+        EmailDeliverySuppressedAt = null;
+        EmailDeliverySuppressionReason = null;
+    }
+
+    /// <summary>
+    /// Records a genuine recipient-specific permanent bounce if <paramref name="messageCreatedAt"/> is strictly newer than the bounce watermark.
+    /// </summary>
+    /// <returns><see langword="true"/> when the bounce was applied; <see langword="false"/> when ignored as stale.</returns>
+    public bool RecordRecipientPermanentBounce(DateTimeOffset messageCreatedAt, int suppressionThreshold, DateTimeOffset now)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(suppressionThreshold, 1);
+
+        if (!IsPermanentBounceEligible(messageCreatedAt))
+        {
+            return false;
+        }
+
+        EmailFailureCount++;
+        EmailLastPermanentFailureAt = MaxNullable(EmailLastPermanentFailureAt, messageCreatedAt);
+        if (EmailFailureCount >= suppressionThreshold && EmailDeliverySuppressedAt is null)
+        {
+            EmailDeliverySuppressedAt = now;
+            EmailDeliverySuppressionReason = ReasonPermanentBounce;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Records a successful SMTP 250 OK acceptance (not proof of inbox delivery).
+    /// Always advances <see cref="EmailLastDeliveredAt"/> and <see cref="EmailLastAcceptedMessageCreatedAt"/> monotonically,
+    /// and resets <see cref="EmailFailureCount"/> only when eligible. Never clears suppression or unsubscribe state.
+    /// </summary>
+    /// <returns><see langword="true"/> when <see cref="EmailFailureCount"/> was eligible to be reset; otherwise <see langword="false"/>.</returns>
+    public bool RecordEmailAccepted(DateTimeOffset messageCreatedAt, DateTimeOffset now)
+    {
+        EmailLastDeliveredAt = MaxNullable(EmailLastDeliveredAt, now);
+        var resetEligible = IsAcceptanceEligibleToResetFailures(messageCreatedAt);
+        EmailLastAcceptedMessageCreatedAt = MaxNullable(EmailLastAcceptedMessageCreatedAt, messageCreatedAt);
+        if (resetEligible)
+        {
+            EmailFailureCount = 0;
+        }
+
+        return resetEligible;
+    }
+
+    private static DateTimeOffset? MaxNullable(DateTimeOffset? a, DateTimeOffset? b)
+    {
+        if (a is null) return b;
+        if (b is null) return a;
+        return a.Value >= b.Value ? a : b;
+    }
 }
 
 public class ReminderRule : Entity

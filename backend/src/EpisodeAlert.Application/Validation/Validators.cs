@@ -181,7 +181,10 @@ public sealed class ReminderRuleRequestValidator : AbstractValidator<ReminderRul
     public ReminderRuleRequestValidator()
     {
         RuleFor(x => x.OffsetMinutes).InclusiveBetween(ReminderRule.MinOffsetMinutes, ReminderRule.MaxOffsetMinutes);
-        RuleFor(x => x.Channel).IsInEnum();
+        RuleFor(x => x.Channel)
+            .IsInEnum()
+            .Must(c => c is NotificationChannel.InApp or NotificationChannel.WebPush)
+            .WithMessage("Email notification channel is not yet enabled.");
     }
 }
 
@@ -190,7 +193,10 @@ public sealed class NotificationPreferencesDtoValidator : AbstractValidator<Noti
     public NotificationPreferencesDtoValidator()
     {
         RuleFor(x => x.Channels).NotNull();
-        RuleForEach(x => x.Channels).IsInEnum();
+        RuleForEach(x => x.Channels)
+            .IsInEnum()
+            .Must(c => c is NotificationChannel.InApp or NotificationChannel.WebPush)
+            .WithMessage("Email notification channel is not yet enabled.");
         RuleFor(x => x.QuietHoursStart).Must(Rules.IsHhMm).WithMessage("Expected HH:mm.");
         RuleFor(x => x.QuietHoursEnd).Must(Rules.IsHhMm).WithMessage("Expected HH:mm.");
     }

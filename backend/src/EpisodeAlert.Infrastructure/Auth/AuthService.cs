@@ -473,7 +473,7 @@ public sealed class AuthService(
                     ["displayName"] = inMemResult.Errors.Select(e => e.Description).DefaultIfEmpty("Unable to update display name.").ToArray(),
                 });
             }
-            return new UserDto(inMemUser.Id, inMemUser.Email!, inMemUser.DisplayName, inMemUser.CreatedAt);
+            return new UserDto(inMemUser.Id, inMemUser.Email!, inMemUser.DisplayName, inMemUser.CreatedAt, inMemUser.EmailConfirmed);
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -498,7 +498,7 @@ public sealed class AuthService(
             });
         }
         await tx.CommitAsync(ct);
-        return new UserDto(user.Id, user.Email!, user.DisplayName, user.CreatedAt);
+        return new UserDto(user.Id, user.Email!, user.DisplayName, user.CreatedAt, user.EmailConfirmed);
     }
 
     public async Task<IReadOnlyList<SessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken, CancellationToken ct)
@@ -802,7 +802,7 @@ public sealed class AuthService(
             CreatedByIp = client.IpAddress,
             UserAgent = client.UserAgent is { Length: > 512 } ua ? ua[..512] : client.UserAgent,
         };
-        var response = new AuthResponse(accessToken, expires, new UserDto(user.Id, user.Email!, user.DisplayName, user.CreatedAt));
+        var response = new AuthResponse(accessToken, expires, new UserDto(user.Id, user.Email!, user.DisplayName, user.CreatedAt, user.EmailConfirmed));
         return (response, raw, refresh);
     }
 

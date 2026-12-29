@@ -521,6 +521,45 @@ namespace EpisodeAlert.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("aired_notifications_enabled");
 
+                    b.Property<DateTimeOffset?>("EmailConsentUpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_consent_updated_at");
+
+                    b.Property<DateTimeOffset?>("EmailDeliverySuppressedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_delivery_suppressed_at");
+
+                    b.Property<DateTimeOffset?>("EmailDeliverySuppressionClearedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_delivery_suppression_cleared_at");
+
+                    b.Property<string>("EmailDeliverySuppressionReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("email_delivery_suppression_reason");
+
+                    b.Property<int>("EmailFailureCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("email_failure_count");
+
+                    b.Property<DateTimeOffset?>("EmailLastAcceptedMessageCreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_last_accepted_message_created_at");
+
+                    b.Property<DateTimeOffset?>("EmailLastDeliveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_last_delivered_at");
+
+                    b.Property<DateTimeOffset?>("EmailLastPermanentFailureAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_last_permanent_failure_at");
+
+                    b.Property<DateTimeOffset?>("EmailUnsubscribedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_unsubscribed_at");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
@@ -545,7 +584,10 @@ namespace EpisodeAlert.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_notification_preferences_user_id");
 
-                    b.ToTable("notification_preferences", (string)null);
+                    b.ToTable("notification_preferences", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_notification_preferences_email_failure_count", "email_failure_count >= 0");
+                        });
                 });
 
             modelBuilder.Entity("EpisodeAlert.Domain.Entities.PlatformAvailability", b =>

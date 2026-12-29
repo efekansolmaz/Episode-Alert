@@ -174,18 +174,20 @@ public sealed record UserInfo
 {
     public UserInfo() { }
 
-    public UserInfo(Guid id, string email, string displayName, DateTimeOffset createdAt)
+    public UserInfo(Guid id, string email, string displayName, DateTimeOffset createdAt, bool emailConfirmed = false)
     {
         Id = id;
         Email = email;
         DisplayName = displayName;
         CreatedAt = createdAt;
+        EmailConfirmed = emailConfirmed;
     }
 
     public Guid Id { get; init; }
     public string Email { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public DateTimeOffset CreatedAt { get; init; }
+    public bool EmailConfirmed { get; init; }
 }
 
 public interface ICurrentUser
