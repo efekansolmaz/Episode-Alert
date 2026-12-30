@@ -11,6 +11,9 @@ import type {
   ChangePasswordRequest,
   DeviceDto,
   DiscoverPlatformsResponse,
+  EmailConfigDto,
+  EmailUnsubscribeResultDto,
+  EmailVerificationSendResponseDto,
   EpisodeDto,
   EpisodeProgressDto,
   ForgotPasswordRequest,
@@ -50,6 +53,7 @@ import type {
   ShowSearchResponse,
   ShowType,
   UnreadCountDto,
+  UnsubscribeEmailRequest,
   UpdateRegionsRequest,
   UpdateUserShowRequest,
   UpdateUserStreamingServicesRequest,
@@ -62,6 +66,7 @@ import type {
   UserShowDto,
   UserStatsDto,
   UserStreamingServicesResponse,
+  VerifyEmailRequest,
   WatchlistQuery,
 } from "@episodealert/shared-types";
 import { ApiError } from "./errors";
@@ -324,7 +329,7 @@ export class ApiClient {
     if (!response.ok) {
       throw await toApiError(response);
     }
-    if (response.status === 204 || response.status === 202) {
+    if (response.status === 204) {
       return undefined as T;
     }
     const text = await response.text();
@@ -387,6 +392,8 @@ export class ApiClient {
       this.request("/api/auth/forgot-password", { method: "POST", body, anonymous: true }),
     resetPassword: (body: ResetPasswordRequest): Promise<void> =>
       this.request("/api/auth/reset-password", { method: "POST", body, anonymous: true }),
+    verifyEmail: (body: VerifyEmailRequest): Promise<void> =>
+      this.request("/api/auth/verify-email", { method: "POST", body, anonymous: true }),
     changePassword: (body: ChangePasswordRequest): Promise<void> =>
       this.request<void>("/api/auth/change-password", { method: "POST", body, cookieAuth: true }),
     sessions: (): Promise<SessionDto[]> =>
@@ -565,6 +572,18 @@ export class ApiClient {
     registerDevice: (body: RegisterDeviceRequest) => this.post<DeviceDto>("/api/notifications/devices", body),
     deleteDevice: (id: string) => this.del(`/api/notifications/devices/${encodeURIComponent(id)}`),
     pushConfig: () => this.get<PushConfigDto>("/api/notifications/push/config"),
+    emailConfig: () => this.get<EmailConfigDto>("/api/notifications/email/config"),
+    sendTestEmail: () => this.post<void>("/api/notifications/email/test"),
+    sendVerificationEmail: () =>
+      this.post<EmailVerificationSendResponseDto>("/api/notifications/email/verification/send"),
+    unsubscribeEmail: (body: UnsubscribeEmailRequest): Promise<EmailUnsubscribeResultDto> =>
+      this.request<EmailUnsubscribeResultDto>("/api/notifications/email/unsubscribe", {
+        method: "POST",
+        body,
+        anonymous: true,
+      }),
+    resubscribeEmail: () => this.post<EmailConfigDto>("/api/notifications/email/resubscribe"),
+    clearEmailSuppression: () => this.post<EmailConfigDto>("/api/notifications/email/suppression/clear"),
     sendTest: () => this.post<void>("/api/notifications/test"),
     upcoming: (query: PageQuery = {}) =>
       this.get<Paged<ScheduledNotificationDto>>("/api/notifications/upcoming", { ...query }),

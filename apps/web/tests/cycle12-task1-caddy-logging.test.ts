@@ -29,7 +29,7 @@ describe("C12-H1 — Caddy access & error log redaction", () => {
     expect(caddyfile).toContain("request>headers>Referer delete");
     expect(caddyfile).toContain("resp_headers>Location regexp");
     expect(caddyfile).toContain(
-      "@sensitive_paths path_regexp (?i)^/+(api/calendar/feed/|reset-password(/|$))",
+      "@sensitive_paths path_regexp (?i)^/+(api/calendar/feed/|(reset-password|verify-email|unsubscribe)(/|$))",
     );
     expect(caddyfile).toContain("log_skip @sensitive_paths");
   });
@@ -219,6 +219,10 @@ sleep 1
 (printf "GET /reset-password?email=u@e.com&token=SECRET_RESET_TOKEN HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
 (printf "GET /RESET-PASSWORD/?email=u@e.com&token=SECRET_RESET_UPPER HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
 (printf "GET //reset-password?email=u@e.com&token=SECRET_DOUBLE_SLASH HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
+(printf "GET /verify-email?userId=11111111-1111-1111-1111-111111111111&token=SECRET_VERIFY_TOKEN HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
+(printf "GET /VERIFY-EMAIL/?userId=11111111-1111-1111-1111-111111111111&token=SECRET_VERIFY_UPPER HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
+(printf "GET /unsubscribe?token=SECRET_UNSUB_TOKEN HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
+(printf "GET //UNSUBSCRIBE/?token=SECRET_UNSUB_DOUBLE HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
 (printf "GET /api/calendar/feed/SECRET_FEED_TOKEN?download=1 HTTP/1.1\\r\\nHost: app.example.com\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
 (printf "GET /api/error-probe?q=SECRET_502_QUERY HTTP/1.1\\r\\nHost: app.example.com\\r\\nReferer: https://app.example.com/reset-password?token=SECRET_502_REF\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
 (printf "GET /api/redirect-probe?q=SECRET_REDIR_Q HTTP/1.1\\r\\nHost: app.example.com\\r\\nReferer: https://app.example.com/reset-password?token=SECRET_REDIR_REF\\r\\nConnection: close\\r\\n\\r\\n"; sleep 0.2) | nc 127.0.0.1 18080 > /dev/null
@@ -248,6 +252,10 @@ cat /tmp/err.log
         "SECRET_RESET_TOKEN",
         "SECRET_RESET_UPPER",
         "SECRET_DOUBLE_SLASH",
+        "SECRET_VERIFY_TOKEN",
+        "SECRET_VERIFY_UPPER",
+        "SECRET_UNSUB_TOKEN",
+        "SECRET_UNSUB_DOUBLE",
         "SECRET_FEED_TOKEN",
         "SECRET_502_QUERY",
         "SECRET_502_REF",
@@ -301,8 +309,10 @@ cat /tmp/err.log
       expect(errorAccessEntry?.status).toBe(502);
       expect(errorAccessEntry?.request.headers.Referer).toBeUndefined();
 
-      // Sensitive paths (/reset-password and /api/calendar/feed/) must be skipped from stdout access logs.
+      // Sensitive paths (/reset-password, /verify-email, /unsubscribe, and /api/calendar/feed/) must be skipped from stdout access logs.
       expect(accessEntries.some((e) => e.request.uri.toLowerCase().includes("reset-password"))).toBe(false);
+      expect(accessEntries.some((e) => e.request.uri.toLowerCase().includes("verify-email"))).toBe(false);
+      expect(accessEntries.some((e) => e.request.uri.toLowerCase().includes("unsubscribe"))).toBe(false);
       expect(accessEntries.some((e) => e.request.uri.toLowerCase().includes("/api/calendar/feed/"))).toBe(
         false,
       );

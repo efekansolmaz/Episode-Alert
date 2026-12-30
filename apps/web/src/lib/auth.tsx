@@ -13,18 +13,22 @@ import { toast } from "sonner";
 import { api, applyTheme, detectBrowserTimeZone } from "@/lib/utils";
 import i18n, { setAppLanguage } from "@/lib/i18n";
 
+type BootstrapPhase = "deferred" | "loading" | "ready";
+
 interface AuthContextValue {
   user: UserDto | null;
   profile: UserProfileDto | null;
   preferences: PreferencesDto;
   primaryCountry: string;
   isLoading: boolean;
+  isBootstrapDeferred: boolean;
   isAuthenticated: boolean;
   isSigningOut: boolean;
   login: (req: LoginRequest) => Promise<AuthResponse>;
   register: (req: RegisterRequest) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  ensureAuthBootstrapped: () => void;
   getActiveUserId: () => string | null;
 }
 
@@ -51,16 +55,21 @@ const AUTH_SCOPED_QUERY_PREFIXES = [
 ] as const;
 
 const PASSWORD_RESET_PATH_PATTERN = /^\/+reset-password(?:\/|\?|$)/i;
+const ANONYMOUS_TOKEN_ACTION_PATH_PATTERN = /^\/+(?:reset-password|verify-email|unsubscribe)(?:\/|\?|$)/i;
 
 export function isPasswordResetPath(pathname: string): boolean {
   return PASSWORD_RESET_PATH_PATTERN.test(pathname);
+}
+
+export function isAnonymousTokenActionPath(pathname: string): boolean {
+  return ANONYMOUS_TOKEN_ACTION_PATH_PATTERN.test(pathname);
 }
 
 function shouldSkipAuthBootstrap(): boolean {
   if (typeof window === "undefined") {
     return false;
   }
-  return isPasswordResetPath(window.location.pathname);
+  return isAnonymousTokenActionPath(window.location.pathname);
 }
 
 const AuthContext = React.createContext<AuthContextValue | undefined>(undefined);
@@ -68,8 +77,13 @@ const AuthContext = React.createContext<AuthContextValue | undefined>(undefined)
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = React.useState<UserDto | null>(null);
-  const [bootstrapping, setBootstrapping] = React.useState(() => !shouldSkipAuthBootstrap());
+  const [bootstrapPhase, setBootstrapPhase] = React.useState<BootstrapPhase>(() =>
+    shouldSkipAuthBootstrap() ? "deferred" : "loading",
+  );
   const [isSigningOut, setIsSigningOut] = React.useState(false);
+  const bootstrapPhaseRef = React.useRef<BootstrapPhase>(bootstrapPhase);
+  const inFlightBootstrapRef = React.useRef(false);
+  const isMountedRef = React.useRef(true);
   const isSigningOutRef = React.useRef(false);
   const isAuthenticatedRef = React.useRef(false);
   const currentUserIdRef = React.useRef<string | null>(null);
@@ -134,53 +148,86 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [updateUser]);
 
-  React.useEffect(() => {
-    let mounted = true;
-    // Skip auth bootstrap on password-reset routes so no request fires before the reset token is scrubbed from the URL.
-    if (shouldSkipAuthBootstrap()) {
-      setBootstrapping(false);
-      return () => {
-        mounted = false;
-      };
+  const runBootstrap = React.useCallback(() => {
+    if (bootstrapPhaseRef.current === "ready" || inFlightBootstrapRef.current) {
+      return;
     }
+
+    inFlightBootstrapRef.current = true;
+    bootstrapPhaseRef.current = "loading";
+    if (isMountedRef.current) {
+      setBootstrapPhase("loading");
+    }
+
+    const finish = () => {
+      inFlightBootstrapRef.current = false;
+      bootstrapPhaseRef.current = "ready";
+      if (isMountedRef.current) {
+        setBootstrapPhase("ready");
+      }
+    };
 
     // If an access token was already injected in memory (e.g. during unit tests), load profile directly.
     if (api.getAccessToken()) {
       api.users
         .me()
         .then((me) => {
-          if (!mounted) return;
+          if (!isMountedRef.current) return;
           updateUser({ id: me.id, email: me.email, displayName: me.displayName, createdAt: me.createdAt });
           queryClient.setQueryData(["me"], me);
         })
         .catch(() => {
-          if (mounted) updateUser(null);
+          if (isMountedRef.current) updateUser(null);
         })
-        .finally(() => {
-          if (mounted) setBootstrapping(false);
-        });
-      return () => {
-        mounted = false;
-      };
+        .finally(finish);
+      return;
     }
 
     api.auth
       .refresh()
       .then((session) => {
-        if (!mounted) return;
+        if (!isMountedRef.current) return;
         updateUser(session?.user ?? null);
       })
       .catch(() => {
-        if (mounted) updateUser(null);
+        if (isMountedRef.current) updateUser(null);
       })
-      .finally(() => {
-        if (mounted) setBootstrapping(false);
-      });
+      .finally(finish);
+  }, [queryClient, updateUser]);
+
+  const ensureAuthBootstrapped = React.useCallback(() => {
+    if (bootstrapPhaseRef.current !== "deferred") {
+      return;
+    }
+    if (isAuthenticatedRef.current) {
+      bootstrapPhaseRef.current = "ready";
+      if (isMountedRef.current) {
+        setBootstrapPhase("ready");
+      }
+      return;
+    }
+    if (shouldSkipAuthBootstrap()) {
+      return;
+    }
+    runBootstrap();
+  }, [runBootstrap]);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    // Defer auth bootstrap on anonymous token-action routes so no request fires before the URL is scrubbed.
+    if (shouldSkipAuthBootstrap()) {
+      if (bootstrapPhaseRef.current === "loading") {
+        bootstrapPhaseRef.current = "deferred";
+        setBootstrapPhase("deferred");
+      }
+    } else if (bootstrapPhaseRef.current === "loading") {
+      runBootstrap();
+    }
 
     return () => {
-      mounted = false;
+      isMountedRef.current = false;
     };
-  }, [queryClient, updateUser]);
+  }, [runBootstrap]);
 
   const profileQuery = useQuery({
     queryKey: ["me"],
@@ -227,6 +274,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = React.useCallback(
     async (req: LoginRequest) => {
       const session = await api.auth.login(req);
+      bootstrapPhaseRef.current = "ready";
+      setBootstrapPhase("ready");
       updateUser(session.user);
       await queryClient.invalidateQueries({ queryKey: ["me"] });
       return session;
@@ -237,6 +286,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = React.useCallback(
     async (req: RegisterRequest) => {
       const session = await api.auth.register(req);
+      bootstrapPhaseRef.current = "ready";
+      setBootstrapPhase("ready");
       updateUser(session.user);
       await queryClient.invalidateQueries({ queryKey: ["me"] });
       return session;
@@ -281,17 +332,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profile,
       preferences,
       primaryCountry,
-      isLoading: bootstrapping || (Boolean(user) && profileQuery.isLoading),
+      isLoading: bootstrapPhase === "loading" || (Boolean(user) && profileQuery.isLoading),
+      isBootstrapDeferred: bootstrapPhase === "deferred",
       isAuthenticated: Boolean(user),
       isSigningOut,
       login,
       register,
       logout,
       refreshProfile,
+      ensureAuthBootstrapped,
       getActiveUserId,
     }),
     [
-      bootstrapping,
+      bootstrapPhase,
+      ensureAuthBootstrapped,
       getActiveUserId,
       isSigningOut,
       login,

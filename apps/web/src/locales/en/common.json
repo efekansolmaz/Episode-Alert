@@ -96,7 +96,8 @@
   },
   "channels": {
     "in_app": "In-app",
-    "web_push": "Browser Push"
+    "web_push": "Browser Push",
+    "email": "Email"
   },
   "states": {
     "loading": "Loading...",

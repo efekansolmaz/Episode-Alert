@@ -14,8 +14,9 @@ export type Confidence = "low" | "medium" | "high";
 export type Provider = "tvmaze" | "tmdb" | "anilist" | "imdb" | "thetvdb" | "mal" | "dev_seed";
 export type TrackingStatus = "watching" | "plan_to_watch" | "completed" | "paused" | "dropped";
 export type AvailabilityType = "flatrate" | "free" | "ads" | "rent" | "buy";
-export type NotificationChannel = "in_app" | "web_push";
+export type NotificationChannel = "in_app" | "web_push" | "email";
 export type NotificationType = "upcoming_reminder" | "aired" | "release_changed" | "test";
+export type SmtpConfigurationStatus = "not_configured" | "invalid_configuration" | "configured";
 export type Language = "en" | "tr";
 export type ThemePreference = "dark" | "light" | "system";
 export type ShowStatus = "running" | "ended" | "upcoming" | "in_production" | "canceled" | "unknown";
@@ -35,6 +36,14 @@ export type ErrorCode =
   | "invalid_credentials"
   | "invalid_refresh_token"
   | "email_taken"
+  | "invalid_token"
+  | "email_not_verified"
+  | "email_unsubscribed"
+  | "email_delivery_suppressed"
+  | "email_unavailable"
+  | "duplicate_rule"
+  | "rule_limit_reached"
+  | "device_limit_reached"
   | "internal_error";
 
 export const SHOW_TYPES: readonly ShowType[] = ["tv", "anime"];
@@ -51,7 +60,7 @@ export const TRACKING_STATUSES: readonly TrackingStatus[] = [
   "paused",
   "dropped",
 ];
-export const NOTIFICATION_CHANNELS: readonly NotificationChannel[] = ["in_app", "web_push"];
+export const NOTIFICATION_CHANNELS: readonly NotificationChannel[] = ["in_app", "web_push", "email"];
 export const NOTIFICATION_TYPES: readonly NotificationType[] = [
   "upcoming_reminder",
   "aired",
@@ -149,6 +158,11 @@ export interface ResetPasswordRequest {
   email: string;
   token: string;
   newPassword: string;
+}
+
+export interface VerifyEmailRequest {
+  userId: string;
+  token: string;
 }
 
 export interface ChangePasswordRequest {
@@ -778,6 +792,40 @@ export interface RegisterDeviceRequest {
 export interface PushConfigDto {
   enabled: boolean;
   publicKey: string | null;
+}
+
+export interface EmailConfigDto {
+  enabled: boolean;
+  configured: boolean;
+  configurationStatus: SmtpConfigurationStatus;
+  canDeliver: boolean;
+  availabilityReason: string | null;
+  cooldownUntil: string | null;
+  requireVerifiedEmail: boolean;
+  emailConfirmed: boolean;
+  unsubscribedAt: string | null;
+  deliverySuppressedAt: string | null;
+  deliverySuppressionReason: string | null;
+  failureCount: number;
+  lastDeliveredAt: string | null;
+  configFingerprint?: string | null;
+  configSource?: string | null;
+  effectiveSecurityMode?: string | null;
+  credentialMode?: string | null;
+  invalidSettingKey?: string | null;
+}
+
+export interface EmailVerificationSendResponseDto {
+  status: "sent" | "already_verified" | string;
+}
+
+export interface UnsubscribeEmailRequest {
+  token: string;
+}
+
+export interface EmailUnsubscribeResultDto {
+  unsubscribed: boolean;
+  alreadyUnsubscribed: boolean;
 }
 
 export interface ScheduledNotificationDto {

@@ -40,17 +40,22 @@ Query: `page` (1-based, default 1), `pageSize` (default 20, max 100).
 }
 ```
 
-`code` values: `validation_failed`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `provider_unavailable`, `invalid_credentials`, `invalid_refresh_token`, `email_taken`, `internal_error`.
+`code` values: `validation_failed`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `provider_unavailable`, `invalid_credentials`, `invalid_refresh_token`, `email_taken`, `invalid_token`, `email_not_verified`, `email_unsubscribed`, `email_delivery_suppressed`, `email_unavailable`, `duplicate_rule`, `rule_limit_reached`, `device_limit_reached`, `internal_error`.
 
 Status codes: 200, 201, 202, 204, 400, 401, 403, 404, 409, 429, 499 (client disconnected / request aborted before response started; returns no body without error logging, while server-side cancellations return 500), 502/503 (provider failures surfaced only when nothing could be served), 500.
 
 ### Rate limiting
 
-* `auth` policy: 10 requests/minute per IP on login/register/refresh/logout/`DELETE /api/auth/sessions/{familyId}`/logout-all/forgot/reset/change-password and `DELETE /api/users/me` (rate limiting runs before JWT session database validation).
+* `auth` policy: 10 requests/minute per IP on login/register/refresh/logout/`DELETE /api/auth/sessions/{familyId}`/logout-all/forgot/reset/`verify-email`/change-password and `DELETE /api/users/me` (rate limiting runs before JWT session database validation).
 * `calendar_feed` policy: 60 requests/minute per IP on `GET /api/calendar/feed/{token}.ics`.
 * `user_import` policy: 10 requests/minute per user on `POST /api/users/me/import`.
+* `users_recommendations` policy: 10 requests/minute per user on `GET /api/users/me/recommendations`.
 * `user_streaming_services` policy: 30 requests/minute per user on `PUT /api/users/me/streaming-services`.
 * `notifications_test` policy: 5 requests/minute per user on `POST /api/notifications/test`.
+* `notifications_email_test` policy: 3 requests/minute per user on `POST /api/notifications/email/test`.
+* `notifications_email_consent` policy: 10 requests/minute per user on `POST /api/notifications/email/resubscribe` and `POST /api/notifications/email/suppression/clear`.
+* `email_verification_send` policy: 3 requests/15 minutes per user on `POST /api/notifications/email/verification/send`.
+* `email_unsubscribe` policy: 20 requests/minute per IP on `POST /api/notifications/email/unsubscribe` and `POST /api/notifications/email/unsubscribe/one-click`.
 * `notifications_devices` policy: 20 requests/minute per user on `POST /api/notifications/devices`.
 * `shows_import` policy: 30 requests/minute per user on `POST /api/shows/import`.
 * `shows_search` policy: 30 requests/minute per user on `GET /api/shows/search`.
@@ -76,7 +81,7 @@ type Provider = "tvmaze" | "tmdb" | "anilist" | "imdb" | "thetvdb" | "mal" | "de
 type TrackingStatus = "watching" | "plan_to_watch" | "completed" | "paused" | "dropped";
 type AvailabilityType = "flatrate" | "free" | "ads" | "rent" | "buy";
 type RecommendationRelationType = "similar" | "sequel" | "prequel" | "side_story" | "spin_off";
-type NotificationChannel = "in_app" | "web_push";
+type NotificationChannel = "in_app" | "web_push" | "email";
 type NotificationType = "upcoming_reminder" | "aired" | "release_changed" | "test";
 
 interface UserDto { id: string; email: string; displayName: string; createdAt: string }
@@ -476,6 +481,11 @@ interface EmailConfigDto {
   requireVerifiedEmail: boolean; emailConfirmed: boolean;
   unsubscribedAt: string | null; deliverySuppressedAt: string | null; deliverySuppressionReason: string | null;
   failureCount: number; lastDeliveredAt: string | null;
+  configFingerprint?: string | null;
+  configSource?: string | null;
+  effectiveSecurityMode?: string | null;
+  credentialMode?: string | null;
+  invalidSettingKey?: string | null;
 }
 interface NotificationPreferencesDto {
   enabled: boolean;

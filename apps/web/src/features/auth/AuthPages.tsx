@@ -12,7 +12,7 @@ import { setAppLanguage } from "@/lib/i18n";
 import { api, detectBrowserCountry, detectBrowserTimeZone } from "@/lib/utils";
 import { Button, Card, Input } from "@/components/ui/primitives";
 
-function AuthLayout({
+export function AuthLayout({
   title,
   subtitle,
   children,

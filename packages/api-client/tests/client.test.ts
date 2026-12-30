@@ -967,4 +967,124 @@ describe("@episodealert/api-client", () => {
       expect.objectContaining({ method: "GET" }),
     );
   });
+
+  it("supports email notification endpoints, parses 202 JSON bodies, preserves empty 202, and keeps anonymous actions unauthenticated", async () => {
+    const emailConfigPayload = {
+      enabled: true,
+      configured: true,
+      configurationStatus: "configured" as const,
+      canDeliver: true,
+      availabilityReason: null,
+      cooldownUntil: null,
+      requireVerifiedEmail: true,
+      emailConfirmed: false,
+      unsubscribedAt: null,
+      deliverySuppressedAt: null,
+      deliverySuppressionReason: null,
+      failureCount: 0,
+      lastDeliveredAt: null,
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      // 1. emailConfig
+      .mockResolvedValueOnce(jsonResponse(emailConfigPayload))
+      // 2. sendVerificationEmail -> 202 WITH JSON body
+      .mockResolvedValueOnce(jsonResponse({ status: "sent" }, 202))
+      // 3. sendVerificationEmail -> 200 already_verified
+      .mockResolvedValueOnce(jsonResponse({ status: "already_verified" }, 200))
+      // 4. sendTestEmail -> 202 EMPTY body
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      // 5. sendTest -> 202 EMPTY body
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      // 6. auth.verifyEmail -> 204 anonymous
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      // 7. notifications.unsubscribeEmail -> 200 anonymous
+      .mockResolvedValueOnce(jsonResponse({ unsubscribed: true, alreadyUnsubscribed: false }))
+      // 8. notifications.resubscribeEmail -> 200 EmailConfigDto
+      .mockResolvedValueOnce(jsonResponse(emailConfigPayload))
+      // 9. notifications.clearEmailSuppression -> 200 EmailConfigDto
+      .mockResolvedValueOnce(jsonResponse(emailConfigPayload))
+      // 10. 409 email_not_verified
+      .mockResolvedValueOnce(
+        jsonResponse({ title: "Conflict", status: 409, code: "email_not_verified" }, 409),
+      )
+      // 11. 400 invalid_token on anonymous unsubscribe (must NOT trigger refresh)
+      .mockResolvedValueOnce(jsonResponse({ title: "Bad Request", status: 400, code: "invalid_token" }, 400))
+      // 12. 503 email_unavailable
+      .mockResolvedValueOnce(
+        jsonResponse({ title: "Unavailable", status: 503, code: "email_unavailable" }, 503),
+      )
+      // 13. 429 rate_limited with Retry-After
+      .mockResolvedValueOnce(
+        jsonResponse({ title: "Too Many Requests", status: 429, code: "rate_limited" }, 429, {
+          "retry-after": "90",
+        }),
+      );
+
+    const client = new ApiClient({ baseUrl: "http://api.local", fetch: fetchMock });
+    client.setAccessToken("valid-token");
+
+    const cfg = await client.notifications.emailConfig();
+    expect(cfg).toEqual(emailConfigPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://api.local/api/notifications/email/config",
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({ Authorization: "Bearer valid-token" }),
+      }),
+    );
+
+    const verifySend = await client.notifications.sendVerificationEmail();
+    expect(verifySend).toEqual({ status: "sent" });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://api.local/api/notifications/email/verification/send",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    const verifyAlready = await client.notifications.sendVerificationEmail();
+    expect(verifyAlready).toEqual({ status: "already_verified" });
+
+    await expect(client.notifications.sendTestEmail()).resolves.toBeUndefined();
+    await expect(client.notifications.sendTest()).resolves.toBeUndefined();
+
+    // Anonymous verifyEmail must NOT send Authorization header.
+    await expect(
+      client.auth.verifyEmail({
+        userId: "11111111-1111-1111-1111-111111111111",
+        token: "verify-tok",
+      }),
+    ).resolves.toBeUndefined();
+    const verifyHeaders = (fetchMock.mock.calls[5][1] as RequestInit).headers as Record<string, string>;
+    expect(verifyHeaders.Authorization).toBeUndefined();
+
+    // Anonymous unsubscribeEmail must NOT send Authorization header.
+    const unsubRes = await client.notifications.unsubscribeEmail({ token: "unsub-tok" });
+    expect(unsubRes).toEqual({ unsubscribed: true, alreadyUnsubscribed: false });
+    const unsubHeaders = (fetchMock.mock.calls[6][1] as RequestInit).headers as Record<string, string>;
+    expect(unsubHeaders.Authorization).toBeUndefined();
+
+    await expect(client.notifications.resubscribeEmail()).resolves.toEqual(emailConfigPayload);
+    await expect(client.notifications.clearEmailSuppression()).resolves.toEqual(emailConfigPayload);
+
+    await expect(client.notifications.sendTestEmail()).rejects.toMatchObject({
+      status: 409,
+      code: "email_not_verified",
+    });
+    await expect(client.notifications.unsubscribeEmail({ token: "bad" })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_token",
+    });
+    await expect(client.notifications.sendTestEmail()).rejects.toMatchObject({
+      status: 503,
+      code: "email_unavailable",
+    });
+    await expect(client.notifications.sendVerificationEmail()).rejects.toMatchObject({
+      status: 429,
+      code: "rate_limited",
+      retryAfter: 90,
+    });
+  });
 });
