@@ -125,8 +125,18 @@ public sealed class MailKitNotificationEmailTransport : INotificationEmailTransp
         }
 
         var mime = BuildMimeMessage(smtp, message, recipient);
-        var secureSocketOptions = ResolveSecureSocketOptions(smtp);
-        var shouldAuthenticate = ResolveUseAuthentication(smtp);
+        var isProduction = _env.IsProduction();
+        if (!smtp.TryResolveEffectivePassword(out var effectivePassword, out _))
+        {
+            return new SmtpSendResult(
+                false,
+                SmtpFailureKind.ConfigurationUnavailable,
+                "smtp_invalid_configuration",
+                "smtp_invalid_configuration");
+        }
+
+        var secureSocketOptions = ResolveSecureSocketOptions(smtp, isProduction);
+        var shouldAuthenticate = ResolveUseAuthentication(smtp, effectivePassword);
 
         var opTimeoutMs = (int)Math.Clamp(_runtimeOptions.SmtpOperationTimeout.TotalMilliseconds, 1_000, 60_000);
         using var messageTimeoutCts = new CancellationTokenSource(_runtimeOptions.PerMessageTimeout, _clock);
@@ -140,7 +150,7 @@ public sealed class MailKitNotificationEmailTransport : INotificationEmailTransp
             await client.ConnectAsync(smtp.Host!.Trim(), smtp.Port, secureSocketOptions, linkedCts.Token);
             if (shouldAuthenticate)
             {
-                await client.AuthenticateAsync(smtp.User!.Trim(), smtp.Password!, linkedCts.Token);
+                await client.AuthenticateAsync(smtp.User!.Trim(), effectivePassword!, linkedCts.Token);
             }
 
             await client.SendAsync(mime, linkedCts.Token);
@@ -212,30 +222,36 @@ public sealed class MailKitNotificationEmailTransport : INotificationEmailTransp
         return mime;
     }
 
-    internal static SecureSocketOptions ResolveSecureSocketOptions(NotificationSmtpOptions smtp)
+    internal static SecureSocketOptions ResolveSecureSocketOptions(NotificationSmtpOptions smtp, bool isProduction = false)
     {
-        if (!string.IsNullOrWhiteSpace(smtp.SecurityMode) &&
-            Enum.TryParse<SmtpSecurityMode>(smtp.SecurityMode.Trim(), ignoreCase: true, out var mode))
+        if (!smtp.TryResolveEffectiveSecurityMode(out var effectiveMode))
         {
-            return mode switch
-            {
-                SmtpSecurityMode.StartTls => SecureSocketOptions.StartTls,
-                SmtpSecurityMode.SslOnConnect => SecureSocketOptions.SslOnConnect,
-                SmtpSecurityMode.None => SecureSocketOptions.None,
-                _ => SecureSocketOptions.Auto,
-            };
+            return isProduction
+                ? (smtp.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls)
+                : SecureSocketOptions.Auto;
         }
 
-        return smtp.EnableSsl ? SecureSocketOptions.Auto : SecureSocketOptions.None;
+        if (isProduction && effectiveMode is SmtpSecurityMode.None or SmtpSecurityMode.Auto)
+        {
+            throw new InvalidOperationException("Insecure SMTP SecurityMode is prohibited in Production.");
+        }
+
+        return effectiveMode switch
+        {
+            SmtpSecurityMode.StartTls => SecureSocketOptions.StartTls,
+            SmtpSecurityMode.SslOnConnect => SecureSocketOptions.SslOnConnect,
+            SmtpSecurityMode.None => SecureSocketOptions.None,
+            _ => SecureSocketOptions.Auto,
+        };
     }
 
-    private static bool ResolveUseAuthentication(NotificationSmtpOptions smtp)
+    private static bool ResolveUseAuthentication(NotificationSmtpOptions smtp, string? effectivePassword)
     {
         if (smtp.UseAuthentication is { } explicitAuth)
         {
             return explicitAuth;
         }
 
-        return !string.IsNullOrWhiteSpace(smtp.User) && !string.IsNullOrWhiteSpace(smtp.Password);
+        return !string.IsNullOrWhiteSpace(smtp.User) && !string.IsNullOrWhiteSpace(effectivePassword);
     }
 }

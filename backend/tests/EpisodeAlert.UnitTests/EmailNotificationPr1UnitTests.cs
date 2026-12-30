@@ -372,6 +372,7 @@ public sealed class EmailNotificationPr1UnitTests
             Port = 587,
             User = "u",
             Password = "p",
+            From = "EpisodeAlert <no-reply@episodealert.app>",
             SecurityMode = "None",
         }.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.InvalidConfiguration, "Smtp:SecurityMode"));
@@ -394,18 +395,28 @@ public sealed class EmailNotificationPr1UnitTests
             Port = 465,
             User = "u",
             Password = "p",
-            From = "EpisodeAlert <no-reply@example.com>",
+            From = "EpisodeAlert <no-reply@episodealert.app>",
             SecurityMode = "SslOnConnect",
         }.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.Configured, null));
 
-        // Valid unauthenticated relay
+        // Unauthenticated plaintext relay rejected in Production, allowed in non-Production
         new NotificationSmtpOptions
         {
             Host = "relay.internal",
             Port = 25,
+            From = "EpisodeAlert <no-reply@episodealert.app>",
             EnableSsl = false,
         }.ValidateConfiguration(isProduction: true)
+            .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.InvalidConfiguration, "Smtp:SecurityMode"));
+
+        new NotificationSmtpOptions
+        {
+            Host = "relay.internal",
+            Port = 25,
+            From = "EpisodeAlert <no-reply@episodealert.app>",
+            EnableSsl = false,
+        }.ValidateConfiguration(isProduction: false)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.Configured, null));
     }
 
@@ -427,6 +438,7 @@ public sealed class EmailNotificationPr1UnitTests
             Port = 587,
             User = "secret-user",
             Password = "super-secret-password",
+            From = "EpisodeAlert <no-reply@episodealert.app>",
             SecurityMode = "None",
         });
 
@@ -491,7 +503,7 @@ public sealed class EmailNotificationPr1UnitTests
             ["Smtp:Port"] = "587",
             ["Smtp:User"] = "legacy-user",
             ["Smtp:Password"] = "legacy-pass",
-            ["Smtp:From"] = "Legacy <legacy@example.com>",
+            ["Smtp:From"] = "Legacy <legacy@episodealert.app>",
         });
         var legacyOpts = new NotificationSmtpOptions();
         NotificationSmtpOptions.BindFromConfiguration(legacyCfg, legacyOpts);
@@ -499,7 +511,7 @@ public sealed class EmailNotificationPr1UnitTests
         legacyOpts.Port.Should().Be(587);
         legacyOpts.User.Should().Be("legacy-user");
         legacyOpts.Password.Should().Be("legacy-pass");
-        legacyOpts.From.Should().Be("Legacy <legacy@example.com>");
+        legacyOpts.From.Should().Be("Legacy <legacy@episodealert.app>");
         legacyOpts.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.Configured, null));
 
@@ -510,12 +522,12 @@ public sealed class EmailNotificationPr1UnitTests
             ["Smtp:Port"] = "587",
             ["Smtp:User"] = "legacy-user",
             ["Smtp:Password"] = "legacy-pass",
-            ["Smtp:From"] = "Legacy <legacy@example.com>",
+            ["Smtp:From"] = "Legacy <legacy@episodealert.app>",
             ["Notifications:Email:Smtp:Host"] = "smtp.notif.example.com",
             ["Notifications:Email:Smtp:Port"] = "465",
             ["Notifications:Email:Smtp:User"] = "notif-user",
             ["Notifications:Email:Smtp:Password"] = "notif-pass",
-            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@example.com>",
+            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@episodealert.app>",
             ["Notifications:Email:Smtp:SecurityMode"] = "SslOnConnect",
         });
         var dedicatedOpts = new NotificationSmtpOptions();
@@ -524,7 +536,7 @@ public sealed class EmailNotificationPr1UnitTests
         dedicatedOpts.Port.Should().Be(465);
         dedicatedOpts.User.Should().Be("notif-user");
         dedicatedOpts.Password.Should().Be("notif-pass");
-        dedicatedOpts.From.Should().Be("Alerts <alerts@example.com>");
+        dedicatedOpts.From.Should().Be("Alerts <alerts@episodealert.app>");
         dedicatedOpts.SecurityMode.Should().Be("SslOnConnect");
         dedicatedOpts.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.Configured, null));
@@ -536,7 +548,7 @@ public sealed class EmailNotificationPr1UnitTests
             ["Smtp:Port"] = "2525",
             ["Smtp:User"] = "legacy-user",
             ["Smtp:Password"] = "legacy-pass",
-            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@example.com>",
+            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@episodealert.app>",
             ["Notifications:Email:Smtp:SecurityMode"] = "StartTls",
         });
         var partialOpts = new NotificationSmtpOptions();
@@ -545,7 +557,7 @@ public sealed class EmailNotificationPr1UnitTests
         partialOpts.Port.Should().Be(2525);
         partialOpts.User.Should().Be("legacy-user");
         partialOpts.Password.Should().Be("legacy-pass");
-        partialOpts.From.Should().Be("Alerts <alerts@example.com>");
+        partialOpts.From.Should().Be("Alerts <alerts@episodealert.app>");
         partialOpts.SecurityMode.Should().Be("StartTls");
         partialOpts.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.Configured, null));
@@ -553,7 +565,7 @@ public sealed class EmailNotificationPr1UnitTests
         // 4. Partial dedicated section with missing Host and no legacy Host reports InvalidConfiguration.
         var missingHostCfg = BuildConfig(new()
         {
-            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@example.com>",
+            ["Notifications:Email:Smtp:From"] = "Alerts <alerts@episodealert.app>",
         });
         var missingHostOpts = new NotificationSmtpOptions();
         NotificationSmtpOptions.BindFromConfiguration(missingHostCfg, missingHostOpts);
@@ -570,7 +582,7 @@ public sealed class EmailNotificationPr1UnitTests
             ["Smtp:Port"] = "587",
             ["Smtp:User"] = "legacy-user",
             ["Smtp:Password"] = "legacy-pass",
-            ["Smtp:From"] = "Legacy <legacy@example.com>",
+            ["Smtp:From"] = "Legacy <legacy@episodealert.app>",
             ["Smtp:SecurityMode"] = "StartTls",
         };
 
