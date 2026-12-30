@@ -1155,6 +1155,199 @@ public sealed class EmailNotificationPr3IntegrationTests(PostgresFixture postgre
         }
     }
 
+    [Fact]
+    public async Task PreSendTransientFailure_RequeuesConcurrentlyIdempotently_WhilePoisonAndHistoricalStayBlocked_OnPg17()
+    {
+        var isolatedCs = await CreateIsolatedDatabaseAsync();
+        var transport = new CapturingNotificationTransport();
+        var legacyEmail = new CapturingLegacyEmailSender();
+        const string secretMarker = "Password=SUPER_SECRET_PG_PASS;Host=internal.db";
+        try
+        {
+            await using var factory = CreateFactory(isolatedCs, transport, legacyEmail, new Dictionary<string, string?>
+            {
+                ["Notifications:Email:Enabled"] = "true",
+                ["Notifications:Email:RequireVerifiedEmail"] = "true",
+                ["Smtp:Host"] = "smtp.pr3.example.com",
+                ["Smtp:Port"] = "587",
+                ["Smtp:From"] = "noreply@example.com",
+            });
+            using var client = factory.CreateClockAwareCookieClient();
+            var (userId, _, _) = await RegisterAndAuthAsync(client, "presend@example.com");
+
+            Guid transientId, poisonId, historicalId;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                (await db.Users.SingleAsync(u => u.Id == userId)).EmailConfirmed = true;
+                var now = factory.Clock.GetUtcNow();
+
+                var mTransient = new NotificationOutboxMessage
+                {
+                    UserId = userId,
+                    NotificationType = NotificationType.Test,
+                    Channel = NotificationChannel.Email,
+                    Payload = NotificationComposer.Test("en").Serialize(),
+                    IdempotencyKey = $"ps_pg_tr:{Guid.NewGuid():N}",
+                    Status = OutboxStatus.Pending,
+                    RetryCount = NotificationOutboxMessage.MaxRetries,
+                    NextAttemptAt = now.AddMinutes(-5),
+                    CreatedAt = now.AddMinutes(-5),
+                };
+                var mPoison = new NotificationOutboxMessage
+                {
+                    UserId = userId,
+                    NotificationType = NotificationType.Test,
+                    Channel = NotificationChannel.Email,
+                    Payload = "{\"title\":\"   \",\"body\":\"missing-title\",\"url\":null,\"tag\":\"t\",\"locale\":\"en\"}",
+                    IdempotencyKey = $"ps_pg_po:{Guid.NewGuid():N}",
+                    Status = OutboxStatus.Pending,
+                    RetryCount = NotificationOutboxMessage.MaxRetries,
+                    NextAttemptAt = now.AddMinutes(-4),
+                    CreatedAt = now.AddMinutes(-4),
+                };
+                var mHistorical = new NotificationOutboxMessage
+                {
+                    UserId = userId,
+                    NotificationType = NotificationType.Test,
+                    Channel = NotificationChannel.Email,
+                    Payload = NotificationComposer.Test("en").Serialize(),
+                    IdempotencyKey = $"ps_pg_hist:{Guid.NewGuid():N}",
+                    Status = OutboxStatus.Failed,
+                    RetryCount = NotificationOutboxMessage.MaxRetries,
+                    LastError = "pre_send_error:NpgsqlException",
+                    NextAttemptAt = now.AddMinutes(-3),
+                    CreatedAt = now.AddMinutes(-3),
+                    ProcessedAt = now.AddMinutes(-3),
+                };
+                db.NotificationOutbox.AddRange(mTransient, mPoison, mHistorical);
+                db.NotificationHistory.Add(new NotificationHistoryEntry
+                {
+                    UserId = userId,
+                    OutboxId = mHistorical.Id,
+                    NotificationType = NotificationType.Test,
+                    Channel = NotificationChannel.Email,
+                    DeviceId = null,
+                    Title = "Legacy",
+                    Body = "Legacy",
+                    SentAt = now.AddMinutes(-3),
+                    DeliveryStatus = DeliveryStatus.Failed,
+                    Error = "pre_send_error:NpgsqlException",
+                    ReadAt = now.AddMinutes(-3),
+                });
+                await db.SaveChangesAsync();
+
+                transientId = mTransient.Id;
+                poisonId = mPoison.Id;
+                historicalId = mHistorical.Id;
+            }
+
+            // 1. Dispatch exhausts transient NpgsqlException and poison JSON without calling SMTP.
+            using (var scope = factory.Services.CreateScope())
+            {
+                var disp = scope.ServiceProvider.GetRequiredService<EmailOutboxDispatcher>();
+                disp.BeforePreSendEvaluationAsync = id =>
+                {
+                    if (id == transientId)
+                    {
+                        throw new NpgsqlException(secretMarker, new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset));
+                    }
+
+                    return Task.CompletedTask;
+                };
+                await disp.DispatchOnceAsync(CancellationToken.None);
+            }
+
+            transport.Sent.Should().BeEmpty();
+
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var tRow = await db.NotificationOutbox.SingleAsync(o => o.Id == transientId);
+                tRow.Status.Should().Be(OutboxStatus.Failed);
+                tRow.LastError.Should().Be(EmailPreSendFailureClassifier.CodeTransientDb);
+                tRow.LastError.Should().NotContain("SUPER_SECRET_PG_PASS");
+
+                var pRow = await db.NotificationOutbox.SingleAsync(o => o.Id == poisonId);
+                pRow.Status.Should().Be(OutboxStatus.Failed);
+                pRow.LastError.Should().Be(EmailPreSendFailureClassifier.CodeInvalidPayloadFields);
+
+                var diagJson = JsonSerializer.Serialize(await scope.ServiceProvider.GetRequiredService<EmailOperationalRecoveryService>().GetDiagnosticsAsync(CancellationToken.None));
+                diagJson.Should().NotContain("SUPER_SECRET_PG_PASS").And.NotContain("presend@example.com");
+            }
+
+            // 2. Two concurrent requeues recover ONLY the transient row once; poison and historical remain skipped.
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<EmailRequeueResult> RunRequeueAsync()
+            {
+                await using var scope = factory.Services.CreateAsyncScope();
+                var recovery = scope.ServiceProvider.GetRequiredService<EmailOperationalRecoveryService>();
+                await gate.Task;
+                return await recovery.RequeueFailedOutboxAsync(TimeSpan.FromHours(24), 50, dryRun: false, CancellationToken.None);
+            }
+
+            var t1 = Task.Run(RunRequeueAsync);
+            var t2 = Task.Run(RunRequeueAsync);
+            gate.TrySetResult();
+            var requeueResults = await Task.WhenAll(t1, t2);
+
+            requeueResults.Sum(r => r.Requeued).Should().Be(1);
+            requeueResults.Sum(r => r.SkippedAlreadyRequeued).Should().Be(1);
+            requeueResults.Should().OnlyContain(r => r.SkippedPermanentOrPoison == 2);
+
+            // 3. Deliver the requeued message while proving zero active DB transactions are open during SMTP I/O.
+            var idleInTxDuringSmtp = -1L;
+            var dbName = new NpgsqlConnectionStringBuilder(isolatedCs).Database!;
+            transport.OnSendAsync = async () =>
+            {
+                await using var checkConn = new NpgsqlConnection(isolatedCs);
+                await checkConn.OpenAsync();
+                await using var cmd = new NpgsqlCommand(
+                    """
+                    SELECT count(*)
+                    FROM pg_stat_activity
+                    WHERE datname = @dbName
+                      AND pid <> pg_backend_pid()
+                      AND state IN ('idle in transaction', 'idle in transaction (aborted)')
+                    """,
+                    checkConn);
+                cmd.Parameters.AddWithValue("dbName", dbName);
+                idleInTxDuringSmtp = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+            };
+
+            Guid requeuedId;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var key = EmailOperationalRecoveryService.BuildRequeueKey(transientId);
+                var newRow = await db.NotificationOutbox.SingleAsync(o => o.IdempotencyKey == key);
+                requeuedId = newRow.Id;
+                (await db.NotificationHistory.SingleAsync(h => h.OutboxId == transientId)).DeliveryStatus.Should().Be(DeliveryStatus.Failed);
+                (await db.NotificationHistory.SingleAsync(h => h.OutboxId == historicalId)).Error.Should().Be("pre_send_error:NpgsqlException");
+                (await db.NotificationOutbox.SingleAsync(o => o.Id == poisonId)).Status.Should().Be(OutboxStatus.Failed);
+
+                var disp = scope.ServiceProvider.GetRequiredService<EmailOutboxDispatcher>();
+                (await disp.DispatchOnceAsync(CancellationToken.None)).Should().Be(1);
+            }
+
+            transport.Sent.Should().ContainSingle();
+            idleInTxDuringSmtp.Should().Be(0, "no PostgreSQL transaction may remain open during SMTP I/O");
+
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                (await db.NotificationOutbox.SingleAsync(o => o.Id == requeuedId)).Status.Should().Be(OutboxStatus.Processed);
+                (await db.NotificationHistory.SingleAsync(h => h.OutboxId == requeuedId)).DeliveryStatus.Should().Be(DeliveryStatus.Delivered);
+                // Original failed history stays immutable.
+                (await db.NotificationHistory.SingleAsync(h => h.OutboxId == transientId)).DeliveryStatus.Should().Be(DeliveryStatus.Failed);
+            }
+        }
+        finally
+        {
+            await DropIsolatedDatabaseAsync(isolatedCs);
+        }
+    }
+
     private static Pr3ApiFactory CreateFactory(
         string connectionString,
         CapturingNotificationTransport transport,
@@ -1391,12 +1584,18 @@ public sealed class EmailNotificationPr3IntegrationTests(PostgresFixture postgre
     private sealed class CapturingNotificationTransport : INotificationEmailTransport
     {
         public SmtpSendResult NextResult { get; set; } = SmtpSendResult.Ok;
+        public Func<Task>? OnSendAsync { get; set; }
         public List<EmailMessageRequest> Sent { get; } = [];
 
-        public Task<SmtpSendResult> SendAsync(EmailMessageRequest message, CancellationToken ct)
+        public async Task<SmtpSendResult> SendAsync(EmailMessageRequest message, CancellationToken ct)
         {
+            if (OnSendAsync is { } hook)
+            {
+                await hook();
+            }
+
             Sent.Add(message);
-            return Task.FromResult(NextResult);
+            return NextResult;
         }
     }
 

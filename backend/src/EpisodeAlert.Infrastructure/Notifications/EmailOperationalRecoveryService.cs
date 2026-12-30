@@ -621,6 +621,11 @@ public sealed class EmailOperationalRecoveryService(
             return false;
         }
 
+        if (EmailPreSendFailureClassifier.IsTransientRequeueableCode(trimmed))
+        {
+            return true;
+        }
+
         if (string.Equals(trimmed, LeaseExpiryErrorText, StringComparison.OrdinalIgnoreCase))
         {
             return true;
