@@ -12,6 +12,33 @@ x-logging: &default-logging
     max-size: "20m"
     max-file: "5"
 
+x-email-env: &shared-email-env
+  App__PublicUrl: https://${APP_DOMAIN:?APP_DOMAIN is required}
+  Notifications__Email__Enabled: ${NOTIFICATIONS_EMAIL_ENABLED:-true}
+  Notifications__Email__RequireVerifiedEmail: ${NOTIFICATIONS_EMAIL_REQUIRE_VERIFIED_EMAIL:-true}
+  Notifications__Email__RequireConfiguredInProduction: ${NOTIFICATIONS_EMAIL_REQUIRE_CONFIGURED_IN_PRODUCTION:-false}
+  Notifications__Email__MaxUnavailableDeferralHours: ${NOTIFICATIONS_EMAIL_MAX_UNAVAILABLE_DEFERRAL_HOURS:-24}
+  Notifications__Email__EmailVerificationTokenLifetimeHours: ${NOTIFICATIONS_EMAIL_VERIFICATION_TOKEN_LIFETIME_HOURS:-24}
+  Notifications__Email__UnsubscribeTokenLifetimeDays: ${NOTIFICATIONS_EMAIL_UNSUBSCRIBE_TOKEN_LIFETIME_DAYS:-30}
+  Smtp__Host: ${SMTP_HOST:-}
+  Smtp__Port: ${SMTP_PORT:-587}
+  Smtp__User: ${SMTP_USER:-}
+  Smtp__Password: ${SMTP_PASSWORD:-}
+  Smtp__PasswordFile: ${SMTP_PASSWORD_FILE:-}
+  Smtp__From: ${SMTP_FROM:-}
+  Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
+  Smtp__UseAuthentication: ${SMTP_USE_AUTHENTICATION:-}
+  Smtp__SecurityMode: ${SMTP_SECURITY_MODE:-}
+  Notifications__Email__Smtp__Host: ${NOTIFICATIONS_EMAIL_SMTP_HOST:-}
+  Notifications__Email__Smtp__Port: ${NOTIFICATIONS_EMAIL_SMTP_PORT:-}
+  Notifications__Email__Smtp__User: ${NOTIFICATIONS_EMAIL_SMTP_USER:-}
+  Notifications__Email__Smtp__Password: ${NOTIFICATIONS_EMAIL_SMTP_PASSWORD:-}
+  Notifications__Email__Smtp__PasswordFile: ${NOTIFICATIONS_EMAIL_SMTP_PASSWORD_FILE:-}
+  Notifications__Email__Smtp__From: ${NOTIFICATIONS_EMAIL_SMTP_FROM:-}
+  Notifications__Email__Smtp__EnableSsl: ${NOTIFICATIONS_EMAIL_SMTP_ENABLE_SSL:-}
+  Notifications__Email__Smtp__UseAuthentication: ${NOTIFICATIONS_EMAIL_SMTP_USE_AUTHENTICATION:-}
+  Notifications__Email__Smtp__SecurityMode: ${NOTIFICATIONS_EMAIL_SMTP_SECURITY_MODE:-}
+
 services:
   caddy:
     image: caddy:2.10.0-alpine
@@ -78,6 +105,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      <<: *shared-email-env
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:?POSTGRES_DB is required};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       Database__MigrateOnStartup: "false"
@@ -86,7 +114,6 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
       Jwt__Issuer: ${JWT_ISSUER:-episodealert}
       Jwt__Audience: ${JWT_AUDIENCE:-episodealert}
-      App__PublicUrl: https://${APP_DOMAIN:?APP_DOMAIN is required}
       Cors__AllowedOrigins: ""
       ReverseProxy__Enabled: "true"
       ReverseProxy__ForwardLimit: "1"
@@ -99,12 +126,6 @@ services:
       WebPush__PublicKey: ${WEBPUSH_PUBLIC_KEY:-}
       WebPush__PrivateKey: ${WEBPUSH_PRIVATE_KEY:-}
       WebPush__Subject: ${WEBPUSH_SUBJECT:?WEBPUSH_SUBJECT is required}
-      Smtp__Host: ${SMTP_HOST:-}
-      Smtp__Port: ${SMTP_PORT:-587}
-      Smtp__User: ${SMTP_USER:-}
-      Smtp__Password: ${SMTP_PASSWORD:-}
-      Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@example.com>}
-      Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
     volumes:
       - ${DATAPROTECTION_CERTS_DIR:?DATAPROTECTION_CERTS_DIR is required}:/certs:ro
     networks:
@@ -132,13 +153,13 @@ services:
       api:
         condition: service_healthy
     environment:
+      <<: *shared-email-env
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:?POSTGRES_DB is required};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       Providers__Mode: Live
       Hangfire__Enabled: "true"
       Hangfire__DashboardEnabled: "false"
       Hangfire__AllowPrivateNetworks: "false"
-      App__PublicUrl: https://${APP_DOMAIN:?APP_DOMAIN is required}
       DataProtection__CertificatePath: /certs/${DATAPROTECTION_CERTIFICATE_FILENAME:-dp.pfx}
       DataProtection__CertificatePassword: ${DATAPROTECTION_CERTIFICATE_PASSWORD:?DATAPROTECTION_CERTIFICATE_PASSWORD is required}
       DataProtection__FallbackCertificatePath: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PATH:-}
@@ -147,12 +168,6 @@ services:
       WebPush__PublicKey: ${WEBPUSH_PUBLIC_KEY:-}
       WebPush__PrivateKey: ${WEBPUSH_PRIVATE_KEY:-}
       WebPush__Subject: ${WEBPUSH_SUBJECT:?WEBPUSH_SUBJECT is required}
-      Smtp__Host: ${SMTP_HOST:-}
-      Smtp__Port: ${SMTP_PORT:-587}
-      Smtp__User: ${SMTP_USER:-}
-      Smtp__Password: ${SMTP_PASSWORD:-}
-      Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@example.com>}
-      Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
     volumes:
       - ${DATAPROTECTION_CERTS_DIR:?DATAPROTECTION_CERTS_DIR is required}:/certs:ro
     networks:

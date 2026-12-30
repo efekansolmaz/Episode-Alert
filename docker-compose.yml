@@ -1,3 +1,30 @@
+x-email-env: &shared-email-env
+  App__PublicUrl: ${APP_PUBLIC_URL:-http://localhost:8080}
+  Notifications__Email__Enabled: ${NOTIFICATIONS_EMAIL_ENABLED:-true}
+  Notifications__Email__RequireVerifiedEmail: ${NOTIFICATIONS_EMAIL_REQUIRE_VERIFIED_EMAIL:-}
+  Notifications__Email__RequireConfiguredInProduction: ${NOTIFICATIONS_EMAIL_REQUIRE_CONFIGURED_IN_PRODUCTION:-false}
+  Notifications__Email__MaxUnavailableDeferralHours: ${NOTIFICATIONS_EMAIL_MAX_UNAVAILABLE_DEFERRAL_HOURS:-24}
+  Notifications__Email__EmailVerificationTokenLifetimeHours: ${NOTIFICATIONS_EMAIL_VERIFICATION_TOKEN_LIFETIME_HOURS:-24}
+  Notifications__Email__UnsubscribeTokenLifetimeDays: ${NOTIFICATIONS_EMAIL_UNSUBSCRIBE_TOKEN_LIFETIME_DAYS:-30}
+  Smtp__Host: ${SMTP_HOST:-}
+  Smtp__Port: ${SMTP_PORT:-587}
+  Smtp__User: ${SMTP_USER:-}
+  Smtp__Password: ${SMTP_PASSWORD:-}
+  Smtp__PasswordFile: ${SMTP_PASSWORD_FILE:-}
+  Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@episodealert.local>}
+  Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
+  Smtp__UseAuthentication: ${SMTP_USE_AUTHENTICATION:-}
+  Smtp__SecurityMode: ${SMTP_SECURITY_MODE:-}
+  Notifications__Email__Smtp__Host: ${NOTIFICATIONS_EMAIL_SMTP_HOST:-}
+  Notifications__Email__Smtp__Port: ${NOTIFICATIONS_EMAIL_SMTP_PORT:-}
+  Notifications__Email__Smtp__User: ${NOTIFICATIONS_EMAIL_SMTP_USER:-}
+  Notifications__Email__Smtp__Password: ${NOTIFICATIONS_EMAIL_SMTP_PASSWORD:-}
+  Notifications__Email__Smtp__PasswordFile: ${NOTIFICATIONS_EMAIL_SMTP_PASSWORD_FILE:-}
+  Notifications__Email__Smtp__From: ${NOTIFICATIONS_EMAIL_SMTP_FROM:-}
+  Notifications__Email__Smtp__EnableSsl: ${NOTIFICATIONS_EMAIL_SMTP_ENABLE_SSL:-}
+  Notifications__Email__Smtp__UseAuthentication: ${NOTIFICATIONS_EMAIL_SMTP_USE_AUTHENTICATION:-}
+  Notifications__Email__Smtp__SecurityMode: ${NOTIFICATIONS_EMAIL_SMTP_SECURITY_MODE:-}
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -25,11 +52,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      <<: *shared-email-env
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-episodealert};Username=${POSTGRES_USER:-episodealert};Password=${POSTGRES_PASSWORD:-change-me-postgres-password}
       Database__MigrateOnStartup: "true"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-dev-compose-jwt-signing-key-please-replace-32-chars+}
-      App__PublicUrl: ${APP_PUBLIC_URL:-http://localhost:8080}
       TMDB__ApiReadAccessToken: ${TMDB_API_READ_ACCESS_TOKEN:-}
       WebPush__PublicKey: ${WEBPUSH_PUBLIC_KEY:-}
       WebPush__PrivateKey: ${WEBPUSH_PRIVATE_KEY:-}
@@ -40,12 +67,6 @@ services:
       DataProtection__FallbackCertificatePath: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PATH:-}
       DataProtection__FallbackCertificateBase64: ${DATAPROTECTION_FALLBACK_CERTIFICATE_BASE64:-}
       DataProtection__FallbackCertificatePassword: ${DATAPROTECTION_FALLBACK_CERTIFICATE_PASSWORD:-}
-      Smtp__Host: ${SMTP_HOST:-}
-      Smtp__Port: ${SMTP_PORT:-587}
-      Smtp__User: ${SMTP_USER:-}
-      Smtp__Password: ${SMTP_PASSWORD:-}
-      Smtp__From: ${SMTP_FROM:-EpisodeAlert <no-reply@episodealert.local>}
-      Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
       Seed__DevData: ${SEED_DEV_DATA:-true}
       ReverseProxy__Enabled: ${REVERSE_PROXY_ENABLED:-true}
       ReverseProxy__ForwardLimit: ${REVERSE_PROXY_FORWARD_LIMIT:-1}
@@ -68,6 +89,7 @@ services:
       api:
         condition: service_healthy
     environment:
+      <<: *shared-email-env
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-episodealert};Username=${POSTGRES_USER:-episodealert};Password=${POSTGRES_PASSWORD:-change-me-postgres-password}
       TMDB__ApiReadAccessToken: ${TMDB_API_READ_ACCESS_TOKEN:-}
@@ -101,6 +123,22 @@ services:
       - "8080:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    profiles: ["mailpit"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 10s
       timeout: 5s
       retries: 5
