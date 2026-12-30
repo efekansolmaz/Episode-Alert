@@ -362,7 +362,9 @@ public static class DependencyInjection
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MailKitNotificationEmailTransport>>()));
         services.AddSingleton<ISmtpCircuitBreaker, PostgresSmtpCircuitBreaker>();
         services.AddSingleton<IEmailDeliveryAvailabilityService, EmailDeliveryAvailabilityService>();
+        services.AddSingleton<IEmailUnsubscribeTokenService, DataProtectionEmailUnsubscribeTokenService>();
         services.AddScoped<IEmailVerificationSender, EmailVerificationSender>();
+        services.AddScoped<EmailOperationalRecoveryService>();
         services.AddScoped<PushKeyProvider>();
         services.AddScoped<IPushConfiguration>(sp => sp.GetRequiredService<PushKeyProvider>());
         services.AddHttpClient<PushServiceClient>(client =>

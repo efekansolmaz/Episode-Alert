@@ -194,6 +194,25 @@ builder.Services.AddRateLimiter(o =>
 
     AddPerUserPolicy("user_import", "RateLimiting:UserImportPermitPerMinute", 10);
     AddPerUserPolicy("notifications_test", "RateLimiting:NotificationsTestPermitPerMinute", 5);
+    AddPerUserPolicy("notifications_email_test", "RateLimiting:NotificationsEmailTestPermitPerMinute", 3);
+    AddPerUserPolicy("notifications_email_consent", "RateLimiting:NotificationsEmailConsentPermitPerMinute", 10);
+    o.AddPolicy("email_verification_send", http =>
+    {
+        var cfg = http.RequestServices.GetRequiredService<IConfiguration>();
+        var permit = Math.Max(1, cfg.GetValue("RateLimiting:EmailVerificationSendPermitPerWindow", 3));
+        var windowMinutes = Math.Max(1, cfg.GetValue("RateLimiting:EmailVerificationSendWindowMinutes", 15));
+        return RateLimitPartition.GetFixedWindowLimiter(
+            ApiAuthSecurity.ResolveRateLimitPartitionKey(http),
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = permit, Window = TimeSpan.FromMinutes(windowMinutes), QueueLimit = 0 });
+    });
+    o.AddPolicy("email_unsubscribe", http =>
+    {
+        var cfg = http.RequestServices.GetRequiredService<IConfiguration>();
+        var permit = Math.Max(1, cfg.GetValue("RateLimiting:EmailUnsubscribePermitPerMinute", 20));
+        return RateLimitPartition.GetFixedWindowLimiter(
+            ApiAuthSecurity.ResolveClientIpKey(http),
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = permit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+    });
     AddPerUserPolicy("notifications_devices", "RateLimiting:NotificationsDevicesPermitPerMinute", 20);
     AddPerUserPolicy("shows_import", "RateLimiting:ShowsImportPermitPerMinute", 30);
     AddPerUserPolicy("shows_search", "RateLimiting:ShowsSearchPermitPerMinute", 30);
@@ -281,6 +300,50 @@ if (args is ["migrate"])
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<DatabaseSeeder>().SeedReferencePlatformsAsync(CancellationToken.None);
+    return;
+}
+
+var emailCli = EmailOperationalCliParser.TryParse(args);
+if (!emailCli.IsValid)
+{
+    await Console.Error.WriteLineAsync(emailCli.ErrorMessage);
+    if (!string.IsNullOrWhiteSpace(emailCli.Usage))
+    {
+        await Console.Error.WriteLineAsync(emailCli.Usage);
+    }
+
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (emailCli.Command == EmailCliCommandKind.EmailDiagnostics)
+{
+    using var scope = app.Services.CreateScope();
+    var recovery = scope.ServiceProvider.GetRequiredService<EmailOperationalRecoveryService>();
+    var snapshot = await recovery.GetDiagnosticsAsync(CancellationToken.None);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(snapshot, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    return;
+}
+
+if (emailCli.Command == EmailCliCommandKind.EmailBreakerReset)
+{
+    using var scope = app.Services.CreateScope();
+    var recovery = scope.ServiceProvider.GetRequiredService<EmailOperationalRecoveryService>();
+    var updated = await recovery.ResetBreakerAsync(emailCli.BreakerResetReason, CancellationToken.None);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(updated, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    return;
+}
+
+if (emailCli.Command == EmailCliCommandKind.EmailRequeueFailed)
+{
+    using var scope = app.Services.CreateScope();
+    var recovery = scope.ServiceProvider.GetRequiredService<EmailOperationalRecoveryService>();
+    var result = await recovery.RequeueFailedOutboxAsync(
+        TimeSpan.FromHours(emailCli.RequeueSinceHours),
+        emailCli.RequeueMaxRows,
+        emailCli.RequeueDryRun,
+        CancellationToken.None);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(result, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
     return;
 }
 

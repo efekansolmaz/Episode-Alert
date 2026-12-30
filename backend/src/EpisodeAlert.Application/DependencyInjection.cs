@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<OutboxDispatcher>();
         services.AddSingleton<NotificationEmailTemplateRenderer>();
         services.AddScoped<EmailOutboxDispatcher>();
+        services.AddScoped<EmailNotificationApiService>();
         services.AddScoped<AvailabilitySyncService>();
         services.AddScoped<ScheduleSyncService>();
         services.AddScoped<FollowedShowsSyncService>();

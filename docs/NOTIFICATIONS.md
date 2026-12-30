@@ -85,3 +85,12 @@ Only `aired_confirmed` triggers aired notifications. Releases older than 14 days
 
 VAPID keys come from `WebPush__PublicKey` / `WebPush__PrivateKey`. When unset, the API/Worker generate a P-256 key pair once and persist it in the `app_secrets` table so local Docker setups work with zero configuration. Production deployments should set explicit keys (`dotnet run --project backend/src/EpisodeAlert.API -- generate-vapid-keys`).
 
+## Email channel
+
+* **Transport & isolation:** Uses MailKit via `MailKitNotificationEmailTransport` and an isolated `EmailOutboxWorkerService` / `EmailOutboxDispatcher` backed by the shared PostgreSQL SMTP circuit breaker (`smtp_circuit_breaker_states`). Existing password-reset emails (`EmailSender.cs` / `Auth.SmtpOptions`) remain completely separate.
+* **Delivery guarantee:** **At-least-once** SMTP acceptance (not exactly-once external inbox delivery). PostgreSQL unique history index `(outbox_id, channel, device_id)` guarantees database-level terminal-history idempotency.
+* **Verification:** Dedicated 24-hour `EmailVerification` DataProtection token provider (`POST /api/notifications/email/verification/send` → `POST /api/auth/verify-email`). Replay after verification returns `400 invalid_token` without rotating `SecurityStamp`. When `RequireVerifiedEmail=true` (default in Production), unverified users cannot enable `email` preferences or `email` reminder rules (`409 email_not_verified`).
+* **Unsubscribe & RFC 8058:** Every notification email mints a purpose-isolated DataProtection unsubscribe token (`EpisodeAlert.Notifications.EmailUnsubscribe.v1`, 30-day default lifetime) used in both the rendered footer link and RFC 8058 `List-Unsubscribe` / `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers. Only `POST` mutates state (`GET` returns `405`). Resubscribing advances `EmailConsentUpdatedAt`, immediately invalidating older unsubscribe tokens while keeping `EmailDeliverySuppressedAt` independent.
+* **Consent vs. delivery suppression:** Clearing bounce suppression (`POST /api/notifications/email/suppression/clear`) resets `EmailFailureCount` and never clears `EmailUnsubscribedAt`. Resubscribing (`POST /api/notifications/email/resubscribe`) clears `EmailUnsubscribedAt` and never clears `EmailDeliverySuppressedAt`.
+* **SMTP unavailable:** Preferences and reminder rules are preserved safely; eligible email outbox rows remain deferred until SMTP is configured and the breaker is closed (bounded by `MaxUnavailableDeferralHours`, default `24`).
+

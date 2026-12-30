@@ -122,6 +122,15 @@ public sealed class AuthController(IAuthService auth, ICurrentUser currentUser, 
         return NoContent();
     }
 
+    [HttpPost("verify-email")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> VerifyEmail(VerifyEmailRequest request, CancellationToken ct)
+    {
+        await auth.ConfirmEmailAsync(request, ct);
+        return NoContent();
+    }
+
     [HttpPost("change-password")]
     [Authorize]
     [EnableRateLimiting("auth")]

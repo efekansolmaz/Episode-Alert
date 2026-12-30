@@ -18,6 +18,8 @@ public sealed class BadRequestException(string message, string code = "bad_reque
 
 public sealed class UnauthorizedException(string message, string code = "unauthorized") : AppException(code, message);
 
+public sealed class ServiceUnavailableException(string message, string code = "service_unavailable") : AppException(code, message);
+
 public sealed class AppValidationException(IDictionary<string, string[]> errors)
     : AppException("validation_failed", "One or more validation errors occurred.")
 {

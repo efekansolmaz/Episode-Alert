@@ -22,6 +22,7 @@ public sealed class EmailOutboxDispatcher(
     IEmailNotificationRuntimeOptions runtimeOptions,
     NotificationEmailTemplateRenderer renderer,
     IAppPublicUrlProvider publicUrlProvider,
+    IEmailUnsubscribeTokenService unsubscribeTokenService,
     IServiceScopeFactory scopeFactory,
     TimeProvider clock,
     EpisodeAlertMetrics metrics,
@@ -136,23 +137,7 @@ public sealed class EmailOutboxDispatcher(
         try
         {
             var payload = NotificationPayload.Deserialize(item.Payload);
-            var rendered = renderer.RenderNotification(
-                item.NotificationType,
-                payload,
-                preCheck.Locale,
-                publicUrlProvider.GetPublicBaseUrl());
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["Auto-Submitted"] = "auto-generated",
-            };
-            var request = new EmailMessageRequest(
-                preCheck.RecipientAddress!,
-                preCheck.RecipientDisplayName,
-                rendered.Subject,
-                rendered.TextBody,
-                rendered.HtmlBody,
-                $"ea-{item.Id:N}@episodealert.local",
-                headers);
+            var request = BuildEmailRequest(item, preCheck, payload, clock.GetUtcNow());
 
             // Once SMTP I/O begins, the row must NEVER be immediately released back to Pending as unstarted.
             smtpAttempted = true;
@@ -196,6 +181,47 @@ public sealed class EmailOutboxDispatcher(
 
             return 0;
         }
+    }
+
+    private EmailMessageRequest BuildEmailRequest(
+        ClaimedEmailOutboxItem item,
+        PreSendDecision preCheck,
+        NotificationPayload payload,
+        DateTimeOffset now)
+    {
+        var token = unsubscribeTokenService.CreateToken(item.UserId, now);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new InvalidOperationException("Unsubscribe token generation returned an empty value.");
+        }
+
+        var baseUrl = publicUrlProvider.GetPublicBaseUrl();
+        var encodedToken = Uri.EscapeDataString(token);
+        var unsubscribePageUrl = new Uri(baseUrl, $"/unsubscribe?token={encodedToken}").ToString();
+        var oneClickUrl = new Uri(baseUrl, $"/api/notifications/email/unsubscribe/one-click?token={encodedToken}").ToString();
+
+        var rendered = renderer.RenderNotification(
+            item.NotificationType,
+            payload,
+            preCheck.Locale,
+            baseUrl,
+            unsubscribePageUrl);
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Auto-Submitted"] = "auto-generated",
+            ["List-Unsubscribe"] = $"<{oneClickUrl}>",
+            ["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click",
+        };
+
+        return new EmailMessageRequest(
+            preCheck.RecipientAddress!,
+            preCheck.RecipientDisplayName,
+            rendered.Subject,
+            rendered.TextBody,
+            rendered.HtmlBody,
+            $"ea-{item.Id:N}@episodealert.local",
+            headers);
     }
 
     private async Task<int> DispatchClosedBatchAsync(CancellationToken ct)
@@ -252,23 +278,7 @@ public sealed class EmailOutboxDispatcher(
                     }
 
                     var payload = NotificationPayload.Deserialize(item.Payload);
-                    var rendered = renderer.RenderNotification(
-                        item.NotificationType,
-                        payload,
-                        preCheck.Locale,
-                        publicUrlProvider.GetPublicBaseUrl());
-                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["Auto-Submitted"] = "auto-generated",
-                    };
-                    var request = new EmailMessageRequest(
-                        preCheck.RecipientAddress!,
-                        preCheck.RecipientDisplayName,
-                        rendered.Subject,
-                        rendered.TextBody,
-                        rendered.HtmlBody,
-                        $"ea-{item.Id:N}@episodealert.local",
-                        headers);
+                    var request = BuildEmailRequest(item, preCheck, payload, loopNow);
 
                     var admission = live.CreateClosedAdmission();
 

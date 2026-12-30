@@ -183,3 +183,41 @@ Ordinary pushes and pull requests validate all three Dockerfiles (`api`, `worker
 
 Structured logs (Serilog) are written to stdout with `X-Correlation-Id` propagation, and `EpisodeAlertMetrics` emits bounded-cardinality `System.Diagnostics.Metrics` counters and histograms. Health endpoints (`/health/live`, `/health/ready`) are internal-only in `docker-compose.prod.yml` (blocked externally by Caddy). See `infrastructure/monitoring/README.md` for log-shipping notes.
 
+## Notification Email SMTP Configuration & Operational Runbook
+
+### Configuration overlay
+
+Notification emails resolve `Notifications:Email:Smtp:*` as a strict per-key overlay over legacy `Smtp:*` (explicitly configured dedicated values override legacy keys; invalid dedicated values never silently fall back). Password-reset emails continue to read only legacy `Smtp:*`.
+
+Key settings:
+* `Notifications__Email__Enabled` (default `true`; user opt-in remains disabled by default)
+* `Notifications__Email__RequireVerifiedEmail` (default `true` in Production, `false` outside Production)
+* `Notifications__Email__UnsubscribeTokenLifetimeDays` (default `30`, clamped `7..90`)
+* `Notifications__Email__EmailVerificationTokenLifetimeHours` (default `24`, clamped `1..72`)
+* `Notifications__Email__MaxUnavailableDeferralHours` (default `24`, clamped `1..72`)
+* `Notifications__Email__Smtp__Host`, `Port`, `User`, `Password`, `From`, `EnableSsl`, `UseAuthentication`, `SecurityMode` (`Auto`, `StartTls`, `SslOnConnect`, `None`). In Production, authenticated SMTP with `SecurityMode=None` is rejected structurally.
+
+**Docker Compose prerequisite:** When enabling real notification email delivery in Docker Compose, both `api` (verification emails and readiness) and `worker` (outbox delivery) must receive the `Smtp__*` / `Notifications__Email__*` environment variables.
+
+### Local development with SMTP capture (no external credentials)
+
+Run a local SMTP capture tool such as Mailpit (e.g., SMTP on `127.0.0.1:1025`, UI on `127.0.0.1:8025`) and configure `Notifications__Email__Smtp__Host=localhost`, `Notifications__Email__Smtp__Port=1025`, `Notifications__Email__Smtp__SecurityMode=None`, `Notifications__Email__Smtp__UseAuthentication=false`, and `Notifications__Email__Smtp__From=EpisodeAlert <no-reply@episodealert.local>`.
+
+### Operator recovery CLI (run inside API container or host with DB access)
+
+These commands expose only aggregate diagnostics (zero PII, email addresses, hostnames, credentials, or tokens) and never delete original terminal history rows:
+
+```bash
+# 1. Inspect config readiness, live breaker state, and email outbox counts
+dotnet EpisodeAlert.API.dll email-diagnostics
+
+# 2. After fixing SMTP configuration/credentials, reset the shared circuit breaker
+dotnet EpisodeAlert.API.dll email-breaker-reset --reason smtp_config_fixed
+
+# 3. Preview non-destructive requeue of operational/transient failures (skips delivered, permanent bounces, and poison payloads)
+dotnet EpisodeAlert.API.dll email-requeue-failed --since-hours 24 --max-rows 100 --dry-run
+
+# 4. Execute idempotent requeue (creates new outbox rows with idempotency key requeue:{oldId})
+dotnet EpisodeAlert.API.dll email-requeue-failed --since-hours 24 --max-rows 100
+```
+

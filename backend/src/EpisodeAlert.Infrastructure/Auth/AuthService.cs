@@ -410,6 +410,81 @@ public sealed class AuthService(
         await tx.CommitAsync(ct);
     }
 
+    public async Task ConfirmEmailAsync(VerifyEmailRequest request, CancellationToken ct)
+    {
+        static BadRequestException InvalidToken() =>
+            new("Invalid or expired verification token.", "invalid_token");
+
+        if (request.UserId == Guid.Empty || string.IsNullOrWhiteSpace(request.Token))
+        {
+            throw InvalidToken();
+        }
+
+        if (!db.Database.IsRelational())
+        {
+            var inMemUser = await users.FindByIdAsync(request.UserId.ToString()) ?? throw InvalidToken();
+            var validInMem = await users.VerifyUserTokenAsync(
+                inMemUser,
+                Notifications.EmailVerificationDataProtectionTokenProvider<ApplicationUser>.ProviderName,
+                UserManager<ApplicationUser>.ConfirmEmailTokenPurpose,
+                request.Token);
+            if (!validInMem || inMemUser.EmailConfirmed)
+            {
+                throw InvalidToken();
+            }
+
+            var inMemResult = await users.ConfirmEmailAsync(inMemUser, request.Token);
+            if (!inMemResult.Succeeded)
+            {
+                throw InvalidToken();
+            }
+
+            inMemUser.UpdatedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("User {UserId} verified email address", inMemUser.Id);
+            return;
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await db.AcquireUserRowLockAsync(request.UserId, exclusive: true, ct))
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw InvalidToken();
+        }
+
+        DetachTrackedUsers();
+        var user = await users.FindByIdAsync(request.UserId.ToString());
+        if (user is null)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw InvalidToken();
+        }
+
+        var tokenValid = await users.VerifyUserTokenAsync(
+            user,
+            Notifications.EmailVerificationDataProtectionTokenProvider<ApplicationUser>.ProviderName,
+            UserManager<ApplicationUser>.ConfirmEmailTokenPurpose,
+            request.Token);
+        // Q2: reject replay once EmailConfirmed is true without rotating SecurityStamp or revoking sessions.
+        if (!tokenValid || user.EmailConfirmed)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw InvalidToken();
+        }
+
+        var result = await users.ConfirmEmailAsync(user, request.Token);
+        if (!result.Succeeded)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw InvalidToken();
+        }
+
+        user.UpdatedAt = clock.GetUtcNow();
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        logger.LogInformation("User {UserId} verified email address", user.Id);
+    }
+
     public async Task<(string RefreshToken, DateTimeOffset RefreshExpiresAt)> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, ClientInfo client, CancellationToken ct)
     {
         if (!db.Database.IsRelational())

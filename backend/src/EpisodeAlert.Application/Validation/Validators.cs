@@ -181,10 +181,7 @@ public sealed class ReminderRuleRequestValidator : AbstractValidator<ReminderRul
     public ReminderRuleRequestValidator()
     {
         RuleFor(x => x.OffsetMinutes).InclusiveBetween(ReminderRule.MinOffsetMinutes, ReminderRule.MaxOffsetMinutes);
-        RuleFor(x => x.Channel)
-            .IsInEnum()
-            .Must(c => c is NotificationChannel.InApp or NotificationChannel.WebPush)
-            .WithMessage("Email notification channel is not yet enabled.");
+        RuleFor(x => x.Channel).IsInEnum();
     }
 }
 
@@ -193,13 +190,25 @@ public sealed class NotificationPreferencesDtoValidator : AbstractValidator<Noti
     public NotificationPreferencesDtoValidator()
     {
         RuleFor(x => x.Channels).NotNull();
-        RuleForEach(x => x.Channels)
-            .IsInEnum()
-            .Must(c => c is NotificationChannel.InApp or NotificationChannel.WebPush)
-            .WithMessage("Email notification channel is not yet enabled.");
+        RuleForEach(x => x.Channels).IsInEnum();
         RuleFor(x => x.QuietHoursStart).Must(Rules.IsHhMm).WithMessage("Expected HH:mm.");
         RuleFor(x => x.QuietHoursEnd).Must(Rules.IsHhMm).WithMessage("Expected HH:mm.");
     }
+}
+
+public sealed class VerifyEmailRequestValidator : AbstractValidator<VerifyEmailRequest>
+{
+    public VerifyEmailRequestValidator()
+    {
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.Token).NotEmpty().MaximumLength(2048);
+    }
+}
+
+public sealed class UnsubscribeEmailRequestValidator : AbstractValidator<UnsubscribeEmailRequest>
+{
+    public UnsubscribeEmailRequestValidator() =>
+        RuleFor(x => x.Token).NotEmpty().MaximumLength(2048);
 }
 
 public sealed class RegisterDeviceRequestValidator : AbstractValidator<RegisterDeviceRequest>
