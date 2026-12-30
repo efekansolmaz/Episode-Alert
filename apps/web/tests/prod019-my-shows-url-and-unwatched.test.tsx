@@ -443,26 +443,34 @@ describe("PROD-019-T3 — MyShowsPage URL filter persistence & unwatched discove
     // Out-of-range page=99 clamps to page=2 via replace: true.
     await waitFor(() => {
       expect(screen.getByTestId("location-probe").textContent).toBe("/my-shows?page=2");
+      expect(seen).toContainEqual({ sort: "title", unwatchedOnly: null, page: "2" });
     });
+    await screen.findByRole("link", { name: "Show Page 2" });
 
     const beforeToggle = seen.length;
     await user.click(screen.getByRole("button", { name: "Unwatched" }));
     await waitFor(() => {
       expect(screen.getByTestId("location-probe").textContent).toBe("/my-shows?unwatched=1");
+      expect(seen.slice(beforeToggle)).toEqual([{ sort: "title", unwatchedOnly: "true", page: "1" }]);
     });
+    await screen.findByRole("link", { name: "Show Page 1" });
     expect(seen.slice(beforeToggle)).toEqual([{ sort: "title", unwatchedOnly: "true", page: "1" }]);
 
     // Move to page 2, then change sort -> must reset to page=1 with zero page=2 added_desc request.
     await user.click(await screen.findByRole("button", { name: "Next" }));
     await waitFor(() => {
       expect(screen.getByTestId("location-probe").textContent).toBe("/my-shows?unwatched=1&page=2");
+      expect(seen).toContainEqual({ sort: "title", unwatchedOnly: "true", page: "2" });
     });
+    await screen.findByRole("link", { name: "Show Page 2" });
 
     const beforeSort = seen.length;
     await user.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "added_desc");
     await waitFor(() => {
       expect(screen.getByTestId("location-probe").textContent).toBe("/my-shows?unwatched=1&sort=added_desc");
+      expect(seen.slice(beforeSort)).toEqual([{ sort: "added_desc", unwatchedOnly: "true", page: "1" }]);
     });
+    await screen.findByRole("link", { name: "Show Page 1" });
     expect(seen.slice(beforeSort)).toEqual([{ sort: "added_desc", unwatchedOnly: "true", page: "1" }]);
   });
 
