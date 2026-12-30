@@ -404,6 +404,7 @@ public sealed class EmailNotificationPr2TransportTests
         public TimeSpan EmailWorkerAdmissionBudget => TimeSpan.FromSeconds(15);
         public int EmailWorkerBatchSize => 20;
         public TimeSpan EmailVerificationTokenLifetime => TimeSpan.FromHours(24);
+        public TimeSpan UnsubscribeTokenLifetime => TimeSpan.FromDays(30);
     }
 
     private sealed class StubHostEnvironment(string environmentName) : IHostEnvironment

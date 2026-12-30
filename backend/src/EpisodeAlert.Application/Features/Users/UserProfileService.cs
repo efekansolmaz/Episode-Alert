@@ -16,6 +16,7 @@ public interface IAuthService
     Task LogoutAsync(string? refreshToken, CancellationToken ct);
     Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct);
     Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct);
+    Task ConfirmEmailAsync(VerifyEmailRequest request, CancellationToken ct);
     Task<(string RefreshToken, DateTimeOffset RefreshExpiresAt)> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, ClientInfo client, CancellationToken ct);
     Task<UserDto> UpdateDisplayNameAsync(Guid userId, string displayName, CancellationToken ct);
     Task<IReadOnlyList<SessionDto>> GetActiveSessionsAsync(Guid userId, string? currentRefreshToken, CancellationToken ct);

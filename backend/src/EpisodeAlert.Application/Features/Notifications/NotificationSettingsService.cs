@@ -8,7 +8,12 @@ using Microsoft.EntityFrameworkCore;
 namespace EpisodeAlert.Application.Features.Notifications;
 
 public sealed class NotificationSettingsService(
-    IAppDbContext db, ICurrentUser currentUser, TimeProvider clock, ReminderScheduler scheduler, IPushConfiguration pushConfig)
+    IAppDbContext db,
+    ICurrentUser currentUser,
+    TimeProvider clock,
+    ReminderScheduler scheduler,
+    IPushConfiguration pushConfig,
+    IEmailNotificationConfig? emailConfig = null)
 {
     private const string NotificationPreferencesUniqueIndex = "ix_notification_preferences_user_id";
     private const string UserPreferencesPrimaryKey = "pk_user_preferences";
@@ -40,13 +45,34 @@ public sealed class NotificationSettingsService(
                 await db.AcquireUserTransactionLockAsync(UserProfileLockScope, UserId, ct);
             }
 
-            var (np, up) = await LoadPreferencesAsync(ct);
+            var (np, up) = await LoadPreferencesLockedAsync(ct);
             try
             {
+                var wasEmailPreferred = np.PreferredChannels.Contains(NotificationChannel.Email);
+                var willEmailBePreferred = dto.Channels.Contains(NotificationChannel.Email);
+                if (willEmailBePreferred && !wasEmailPreferred && emailConfig is { RequireVerifiedEmail: true })
+                {
+                    var emailConfirmed = await db.UserInfos.AsNoTracking()
+                        .Where(u => u.Id == UserId)
+                        .Select(u => (bool?)u.EmailConfirmed)
+                        .FirstOrDefaultAsync(ct) ?? false;
+                    if (!emailConfirmed)
+                    {
+                        throw new ConflictException(
+                            "Verify your email address before enabling email notifications.",
+                            "email_not_verified");
+                    }
+                }
+
                 np.Enabled = dto.Enabled;
                 np.PreferredChannels = dto.Channels.Append(NotificationChannel.InApp).Distinct().OrderBy(c => c).ToList();
                 np.AiredNotificationsEnabled = dto.AiredNotificationsEnabled;
                 np.ReleaseChangeNotificationsEnabled = dto.ReleaseChangeNotificationsEnabled;
+                if (willEmailBePreferred != wasEmailPreferred)
+                {
+                    np.RecordEmailConsentUpdated(clock.GetUtcNow());
+                }
+
                 up.QuietHoursEnabled = dto.QuietHoursEnabled;
                 up.QuietHoursStart = TimeOnly.ParseExact(dto.QuietHoursStart, "HH:mm");
                 up.QuietHoursEnd = TimeOnly.ParseExact(dto.QuietHoursEnd, "HH:mm");
@@ -111,9 +137,21 @@ public sealed class NotificationSettingsService(
          concurrency.Entries.All(e => e.Entity is NotificationPreferences or UserPreferences)) ||
         db.IsUniqueConstraintViolation(ex, NotificationPreferencesUniqueIndex, UserPreferencesPrimaryKey);
 
-    private async Task<(NotificationPreferences, UserPreferences)> LoadPreferencesAsync(CancellationToken ct)
+    private async Task<(NotificationPreferences, UserPreferences)> LoadPreferencesLockedAsync(CancellationToken ct)
     {
-        var np = await db.NotificationPreferences.FirstOrDefaultAsync(p => p.UserId == UserId, ct);
+        NotificationPreferences? np;
+        if (db.Database.IsRelational())
+        {
+            var lockedPrefsId = await db.EnsureAndLockNotificationPreferencesAsync(UserId, ct);
+            np = lockedPrefsId is { } id
+                ? await db.NotificationPreferences.SingleAsync(p => p.Id == id, ct)
+                : await db.NotificationPreferences.FirstOrDefaultAsync(p => p.UserId == UserId, ct);
+        }
+        else
+        {
+            np = await db.NotificationPreferences.FirstOrDefaultAsync(p => p.UserId == UserId, ct);
+        }
+
         if (np is null) { np = new NotificationPreferences { UserId = UserId }; db.NotificationPreferences.Add(np); }
         var up = await db.UserPreferences.FirstOrDefaultAsync(p => p.UserId == UserId, ct);
         if (up is null) { up = new UserPreferences { UserId = UserId, UpdatedAt = clock.GetUtcNow() }; db.UserPreferences.Add(up); }
@@ -169,6 +207,20 @@ public sealed class NotificationSettingsService(
         var count = await db.ReminderRules.CountAsync(r => r.UserId == UserId, ct);
         if (count >= ReminderRule.MaxRulesPerUser)
             throw new ConflictException($"At most {ReminderRule.MaxRulesPerUser} reminder rules are allowed.", "rule_limit_reached");
+        if (request.Channel == NotificationChannel.Email && request.IsEnabled && emailConfig is { RequireVerifiedEmail: true })
+        {
+            var emailConfirmed = await db.UserInfos.AsNoTracking()
+                .Where(u => u.Id == UserId)
+                .Select(u => (bool?)u.EmailConfirmed)
+                .FirstOrDefaultAsync(ct) ?? false;
+            if (!emailConfirmed)
+            {
+                throw new ConflictException(
+                    "Verify your email address before enabling email reminder rules.",
+                    "email_not_verified");
+            }
+        }
+
         await EnsureUniqueAsync(request, null, ct);
 
         var now = clock.GetUtcNow();
@@ -236,6 +288,20 @@ public sealed class NotificationSettingsService(
     {
         var rule = await db.ReminderRules.FirstOrDefaultAsync(r => r.Id == id && r.UserId == UserId, ct)
                    ?? throw new NotFoundException("Reminder rule", id);
+        if (request.Channel == NotificationChannel.Email && request.IsEnabled && emailConfig is { RequireVerifiedEmail: true })
+        {
+            var emailConfirmed = await db.UserInfos.AsNoTracking()
+                .Where(u => u.Id == UserId)
+                .Select(u => (bool?)u.EmailConfirmed)
+                .FirstOrDefaultAsync(ct) ?? false;
+            if (!emailConfirmed)
+            {
+                throw new ConflictException(
+                    "Verify your email address before enabling email reminder rules.",
+                    "email_not_verified");
+            }
+        }
+
         await EnsureUniqueAsync(request, id, ct);
         var now = clock.GetUtcNow();
         var wasEnabled = rule.IsEnabled;

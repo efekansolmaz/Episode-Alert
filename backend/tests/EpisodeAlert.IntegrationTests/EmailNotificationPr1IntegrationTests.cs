@@ -278,14 +278,15 @@ public sealed class EmailNotificationPr1IntegrationTests(PostgresFixture postgre
         var profile = (await client.GetFromJsonAsync<UserProfileDto>("/api/users/me", Json))!;
         profile.EmailConfirmed.Should().BeFalse();
 
-        // PR 1 validator guard: "email" is rejected on both rules and preferences.
-        var badRuleResp = await client.PostAsJsonAsync("/api/notifications/rules",
+        // PR 3 unlocked "email" channel: in Testing environment (RequireVerifiedEmail=false),
+        // saving Email rules and preferences succeeds safely even when SMTP is invalid and Enabled = false.
+        var emailRuleResp = await client.PostAsJsonAsync("/api/notifications/rules",
             new ReminderRuleRequest(60, true, NotificationChannel.Email), Json);
-        badRuleResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        emailRuleResp.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        var badPrefsResp = await client.PutAsJsonAsync("/api/notifications/preferences",
+        var emailPrefsResp = await client.PutAsJsonAsync("/api/notifications/preferences",
             new NotificationPreferencesDto(true, [NotificationChannel.InApp, NotificationChannel.Email], true, true, false, "22:00", "08:00"), Json);
-        badPrefsResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        emailPrefsResp.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // Existing InApp and WebPush channels remain accepted.
         var okRuleResp = await client.PostAsJsonAsync("/api/notifications/rules",

@@ -164,6 +164,7 @@ interface ProviderStatusDto { provider: Provider; status: "ok" | "unavailable" |
 | POST | `/api/auth/logout-all` | — (Bearer + `X-EpisodeAlert-Client`) | 204, revokes all active refresh token families & clears cookie |
 | POST | `/api/auth/forgot-password` | `{ email }` | 202 always (no account enumeration) |
 | POST | `/api/auth/reset-password` | `{ email, token, newPassword }` | 204; 400 on invalid token (transactional with full session revocation) |
+| POST | `/api/auth/verify-email` | `{ userId, token }` | 204 (does not rotate security stamp or invalidate sessions); 400 `invalid_token` on invalid, expired, unknown user, or replay after verification |
 | POST | `/api/auth/change-password` | `{ currentPassword, newPassword }` (Bearer + `X-EpisodeAlert-Client`) | 204, rotates security stamp, revokes all existing refresh tokens & rotates caller's refresh cookie |
 
 Password policy: ≥ 8 chars, at least one letter and one digit. Access tokens (`HS256`) live 15 minutes (subject existence, `SecurityStamp`, and active session family checked after rate limiting); refresh tokens 30 days, rotated on every use with reuse detection (reusing a revoked token revokes the whole family). Auth responses include `Cache-Control: no-store`.
@@ -453,6 +454,13 @@ interface DiscoverPlatformsResponse {
 | POST | `/api/notifications/devices` | `{ deviceType: "web_push", endpoint, keys: { p256dh, auth }, userAgent? }` (public `https://` endpoint ≤ 2048 UTF-8 bytes; 65-byte `0x04`-prefixed `p256dh` & 16-byte `auth` base64/base64url) | 201 `DeviceDto` (upsert by endpoint; 409 `device_limit_reached` at 20 devices) |
 | DELETE | `/api/notifications/devices/{id}` | — | 204 |
 | GET | `/api/notifications/push/config` | — | `{ enabled: boolean, publicKey: string \| null }` |
+| GET | `/api/notifications/email/config` | — | `EmailConfigDto` (safe readiness, 15s cached breaker status, verification/consent/suppression state; zero SMTP secrets) |
+| POST | `/api/notifications/email/test` | — | 202 (enqueues test email); 409 `email_not_verified` / `email_unsubscribed` / `email_delivery_suppressed`; 503 `email_unavailable`; rate-limited (`3`/min/user) |
+| POST | `/api/notifications/email/verification/send` | — | 202 `{ status: "sent" }` or 200 `{ status: "already_verified" }`; 503 `email_unavailable`; rate-limited (`3`/15 min/user) |
+| POST | `/api/notifications/email/unsubscribe` | `{ token }` (anonymous) | 200 `{ unsubscribed, alreadyUnsubscribed }`; 400 `invalid_token` (idempotent; consent-epoch replay protected; rate-limited `20`/min/IP) |
+| POST | `/api/notifications/email/unsubscribe/one-click` | Form `List-Unsubscribe=One-Click` + `?token=...` (anonymous, RFC 8058) | 200 `{ unsubscribed, alreadyUnsubscribed }`; 400 `invalid_one_click_request` / `invalid_token`; GET returns 405 |
+| POST | `/api/notifications/email/resubscribe` | — | 200 `EmailConfigDto` (clears unsubscribe and invalidates older unsubscribe tokens; never clears delivery suppression) |
+| POST | `/api/notifications/email/suppression/clear` | — | 200 `EmailConfigDto` (clears bounce suppression & resets failure count; never clears unsubscribe) |
 | POST | `/api/notifications/test` | — | 202 (enqueues a test notification through the outbox; rate-limited) |
 | GET | `/api/notifications/upcoming` | `page`, `pageSize` | `Paged<ScheduledNotificationDto>` |
 | GET | `/api/notifications/history` | `type?`, `unreadOnly=false`, `page`, `pageSize` | `Paged<NotificationHistoryDto>` |
@@ -461,6 +469,14 @@ interface DiscoverPlatformsResponse {
 | POST | `/api/notifications/history/read-all` | — | 204 |
 
 ```ts
+interface EmailConfigDto {
+  enabled: boolean; configured: boolean;
+  configurationStatus: "not_configured" | "invalid_configuration" | "configured";
+  canDeliver: boolean; availabilityReason: string | null; cooldownUntil: string | null;
+  requireVerifiedEmail: boolean; emailConfirmed: boolean;
+  unsubscribedAt: string | null; deliverySuppressedAt: string | null; deliverySuppressionReason: string | null;
+  failureCount: number; lastDeliveredAt: string | null;
+}
 interface NotificationPreferencesDto {
   enabled: boolean;
   channels: NotificationChannel[];          // "in_app" is always included
@@ -481,7 +497,7 @@ interface NotificationHistoryDto {
 }
 ```
 
-Rules: `offsetMinutes` 1–43 200 (30 days); max 20 rules per user; `(offsetMinutes, channel)` unique per user.
+Rules: `offsetMinutes` 1–43 200 (30 days); max 20 rules per user; `(offsetMinutes, channel)` unique per user. When `RequireVerifiedEmail=true`, enabling `email` in preferences or creating/enabling an `email` reminder rule while unverified returns `409 email_not_verified` (disabling `email` and managing `in_app`/`web_push` remain allowed). Saving `email` preferences/rules is permitted while SMTP is unconfigured.
 
 ## Health
 

@@ -282,6 +282,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
             ForbiddenException f => (StatusCodes.Status403Forbidden, "Forbidden", f.Code, f.Message, null),
             NotFoundException n => (StatusCodes.Status404NotFound, "Not found", n.Code, n.Message, null),
             ConflictException c => (StatusCodes.Status409Conflict, "Conflict", c.Code, c.Message, null),
+            ServiceUnavailableException s => (StatusCodes.Status503ServiceUnavailable, "Service unavailable", s.Code, s.Message, null),
             ProviderUnavailableException p => (StatusCodes.Status503ServiceUnavailable, "External provider unavailable",
                 "provider_unavailable", $"The {SnakeCaseEnumConverter<Domain.Enums.ProviderKind>.ToSnake(p.Provider.ToString())} data provider is temporarily unavailable.", null),
             _ => (StatusCodes.Status500InternalServerError, "Internal server error", "internal_error",

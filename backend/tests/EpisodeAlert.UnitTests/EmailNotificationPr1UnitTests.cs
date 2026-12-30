@@ -461,20 +461,23 @@ public sealed class EmailNotificationPr1UnitTests
     }
 
     // -----------------------------------------------------------------------
-    // PR 1 API validator guard & password-reset independence
+    // PR 3 API validator unlock & password-reset independence
     // -----------------------------------------------------------------------
     [Fact]
-    public void Validators_RejectEmailChannel_AndAllowInAppAndWebPush()
+    public void Validators_AllowInAppWebPushAndEmail_AndRejectUndefinedEnumValues()
     {
         var ruleValidator = new ReminderRuleRequestValidator();
         ruleValidator.Validate(new ReminderRuleRequest(60, true, NotificationChannel.InApp)).IsValid.Should().BeTrue();
         ruleValidator.Validate(new ReminderRuleRequest(60, true, NotificationChannel.WebPush)).IsValid.Should().BeTrue();
-        ruleValidator.Validate(new ReminderRuleRequest(60, true, NotificationChannel.Email)).IsValid.Should().BeFalse();
+        ruleValidator.Validate(new ReminderRuleRequest(60, true, NotificationChannel.Email)).IsValid.Should().BeTrue();
+        ruleValidator.Validate(new ReminderRuleRequest(60, true, (NotificationChannel)999)).IsValid.Should().BeFalse();
 
         var prefsValidator = new NotificationPreferencesDtoValidator();
         prefsValidator.Validate(new NotificationPreferencesDto(true, [NotificationChannel.InApp, NotificationChannel.WebPush], true, true, false, "22:00", "08:00"))
             .IsValid.Should().BeTrue();
         prefsValidator.Validate(new NotificationPreferencesDto(true, [NotificationChannel.InApp, NotificationChannel.Email], true, true, false, "22:00", "08:00"))
+            .IsValid.Should().BeTrue();
+        prefsValidator.Validate(new NotificationPreferencesDto(true, [(NotificationChannel)999], true, true, false, "22:00", "08:00"))
             .IsValid.Should().BeFalse();
     }
 

@@ -57,6 +57,9 @@ public sealed class EmailNotificationOptions
     /// <summary>Dedicated email verification token lifetime in hours (clamped 1..72). Does not affect password-reset tokens (1h).</summary>
     public int EmailVerificationTokenLifetimeHours { get; set; } = 24;
 
+    /// <summary>Email unsubscribe token lifetime in days (clamped 7..90).</summary>
+    public int UnsubscribeTokenLifetimeDays { get; set; } = 30;
+
     public bool GetRequireVerifiedEmail(bool isProduction) => RequireVerifiedEmail ?? isProduction;
     public TimeSpan GetMaxUnavailableDeferralWindow() => TimeSpan.FromHours(Math.Clamp(MaxUnavailableDeferralHours, 1, 72));
     public int GetMaxConsecutivePermanentFailures() => Math.Clamp(MaxConsecutivePermanentFailures, 1, 20);
@@ -77,6 +80,7 @@ public sealed class EmailNotificationOptions
     }
     public int GetEmailWorkerBatchSize() => Math.Clamp(EmailWorkerBatchSize, 1, 100);
     public TimeSpan GetEmailVerificationTokenLifetime() => TimeSpan.FromHours(Math.Clamp(EmailVerificationTokenLifetimeHours, 1, 72));
+    public TimeSpan GetUnsubscribeTokenLifetime() => TimeSpan.FromDays(Math.Clamp(UnsubscribeTokenLifetimeDays, 7, 90));
 }
 
 /// <summary>
@@ -416,6 +420,8 @@ public sealed class EmailNotificationConfig : IEmailNotificationConfig, IEmailNo
     public int EmailWorkerBatchSize => _emailOptions.CurrentValue.GetEmailWorkerBatchSize();
 
     public TimeSpan EmailVerificationTokenLifetime => _emailOptions.CurrentValue.GetEmailVerificationTokenLifetime();
+
+    public TimeSpan UnsubscribeTokenLifetime => _emailOptions.CurrentValue.GetUnsubscribeTokenLifetime();
 
     private SmtpConfigurationValidationResult EvaluateValidation()
     {

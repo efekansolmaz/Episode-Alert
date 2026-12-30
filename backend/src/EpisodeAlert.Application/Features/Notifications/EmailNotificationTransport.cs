@@ -186,6 +186,23 @@ public interface IEmailNotificationRuntimeOptions
     TimeSpan EmailWorkerAdmissionBudget { get; }
     int EmailWorkerBatchSize { get; }
     TimeSpan EmailVerificationTokenLifetime { get; }
+    TimeSpan UnsubscribeTokenLifetime { get; }
+}
+
+public sealed record UnsubscribeTokenPayload(
+    Guid UserId,
+    DateTimeOffset IssuedAtUtc,
+    DateTimeOffset ExpiresAtUtc);
+
+/// <summary>
+/// Authenticated, purpose-isolated token service for email unsubscribe links and RFC 8058 one-click headers.
+/// Never shares purpose strings with email verification or password-reset tokens.
+/// </summary>
+public interface IEmailUnsubscribeTokenService
+{
+    string CreateToken(Guid userId, DateTimeOffset issuedAtUtc);
+
+    bool TryValidateToken(string? token, out UnsubscribeTokenPayload? payload);
 }
 
 public interface IAppPublicUrlProvider
