@@ -30,7 +30,7 @@
 		}
 	}
 
-	@sensitive_paths path_regexp (?i)^/+(api/calendar/feed/|reset-password(/|$))
+	@sensitive_paths path_regexp (?i)^/+(api/calendar/feed/|(reset-password|verify-email|unsubscribe)(/|$))
 	log_skip @sensitive_paths
 
 	request_body {

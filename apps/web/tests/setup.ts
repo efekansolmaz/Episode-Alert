@@ -41,6 +41,23 @@ beforeEach(() => {
       });
     }),
     http.get("*/api/users/me/streaming-services", () => HttpResponse.json({ items: [] })),
+    http.get("*/api/notifications/email/config", () =>
+      HttpResponse.json({
+        enabled: true,
+        configured: false,
+        configurationStatus: "not_configured",
+        canDeliver: false,
+        availabilityReason: "smtp_not_configured",
+        cooldownUntil: null,
+        requireVerifiedEmail: false,
+        emailConfirmed: false,
+        unsubscribedAt: null,
+        deliverySuppressedAt: null,
+        deliverySuppressionReason: null,
+        failureCount: 0,
+        lastDeliveredAt: null,
+      }),
+    ),
   );
 });
 

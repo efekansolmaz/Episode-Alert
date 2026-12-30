@@ -120,12 +120,14 @@ export function Switch({
   disabled,
   id,
   "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
 }) {
   return (
     <button
@@ -134,6 +136,7 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(

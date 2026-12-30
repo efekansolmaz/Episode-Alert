@@ -1,9 +1,9 @@
 import * as React from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Toaster } from "sonner";
-import { AuthProvider, useAuth } from "@/lib/auth";
+import { AuthProvider, isAnonymousTokenActionPath, useAuth, useOptionalAuth } from "@/lib/auth";
 import { ChunkErrorBoundary, lazyWithRetry } from "@/lib/lazy";
 import { AppShell } from "@/components/layout";
 
@@ -22,6 +22,14 @@ const ForgotPasswordPage = lazyWithRetry(
 const ResetPasswordPage = lazyWithRetry(
   () => import("@/features/auth/AuthPages").then((m) => ({ default: m.ResetPasswordPage })),
   "auth-reset",
+);
+const VerifyEmailPage = lazyWithRetry(
+  () => import("@/features/auth/EmailActionPages").then((m) => ({ default: m.VerifyEmailPage })),
+  "email-verify",
+);
+const UnsubscribeEmailPage = lazyWithRetry(
+  () => import("@/features/auth/EmailActionPages").then((m) => ({ default: m.UnsubscribeEmailPage })),
+  "email-unsubscribe",
 );
 const LandingPage = lazyWithRetry(
   () => import("@/features/dashboard/DashboardPages").then((m) => ({ default: m.LandingPage })),
@@ -68,9 +76,31 @@ function PageLoader() {
   );
 }
 
+function DeferredAuthBootstrap() {
+  const location = useLocation();
+  const auth = useOptionalAuth();
+  const ensureAuthBootstrapped = auth?.ensureAuthBootstrapped;
+  const isBootstrapDeferred = auth?.isBootstrapDeferred ?? false;
+
+  React.useEffect(() => {
+    if (!isBootstrapDeferred || !ensureAuthBootstrapped) {
+      return;
+    }
+    if (isAnonymousTokenActionPath(location.pathname)) {
+      return;
+    }
+    if (typeof window !== "undefined" && isAnonymousTokenActionPath(window.location.pathname)) {
+      return;
+    }
+    ensureAuthBootstrapped();
+  }, [ensureAuthBootstrapped, isBootstrapDeferred, location.pathname]);
+
+  return null;
+}
+
 function ProtectedLayout() {
-  const { isAuthenticated, isLoading } = useAuth();
-  if (isLoading) {
+  const { isAuthenticated, isLoading, isBootstrapDeferred } = useAuth();
+  if (isLoading || isBootstrapDeferred) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)]">
         <Loader2 className="h-8 w-8 animate-spin text-violet-700 dark:text-violet-400" />
@@ -84,8 +114,8 @@ function ProtectedLayout() {
 }
 
 function HomeOrLanding() {
-  const { isAuthenticated, isLoading } = useAuth();
-  if (isLoading) {
+  const { isAuthenticated, isLoading, isBootstrapDeferred } = useAuth();
+  if (isLoading || isBootstrapDeferred) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-primary)]">
         <Loader2 className="h-8 w-8 animate-spin text-violet-700 dark:text-violet-400" />
@@ -101,12 +131,15 @@ function HomeOrLanding() {
 export function AppRoutes() {
   return (
     <ChunkErrorBoundary>
+      <DeferredAuthBootstrap />
       <React.Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/unsubscribe" element={<UnsubscribeEmailPage />} />
 
           <Route element={<HomeOrLanding />}>
             <Route index element={<DashboardPage />} />

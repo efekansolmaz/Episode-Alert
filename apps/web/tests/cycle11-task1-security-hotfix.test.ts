@@ -37,7 +37,10 @@ describe("Cycle 11 Task 1 — Nginx log redaction & CSP script-src hardening", (
     expect(nginxConf).toContain("access_log /var/log/nginx/access.log episodealert_safe;");
     expect(nginxConf).not.toMatch(/log_format\s+episodealert_safe[\s\S]*?"\$request"/);
 
-    const resetBlock = extractNginxLocationBlock(nginxConf, "location ~* ^/reset-password(/|$)");
+    const resetBlock = extractNginxLocationBlock(
+      nginxConf,
+      "location ~* ^/(reset-password|verify-email|unsubscribe)(/|$)",
+    );
     expect(resetBlock).toContain("access_log off;");
     expect(resetBlock).toContain('add_header Cache-Control "no-store" always;');
     expect(resetBlock).toContain('add_header Referrer-Policy "no-referrer" always;');

@@ -96,7 +96,8 @@
   },
   "channels": {
     "in_app": "Uygulama içi",
-    "web_push": "Tarayıcı Bildirimi"
+    "web_push": "Tarayıcı Bildirimi",
+    "email": "E-posta"
   },
   "states": {
     "loading": "Yükleniyor...",

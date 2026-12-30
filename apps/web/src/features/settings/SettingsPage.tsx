@@ -37,6 +37,7 @@ import { Badge, Button, Card, Input, Select, Skeleton, Switch } from "@/componen
 import { ErrorBlock } from "@/components/shared";
 import { ReminderRulesManager } from "@/features/notifications/NotificationsPage";
 import { CalendarAndExportCards } from "@/features/settings/CalendarAndExportCards";
+import { EmailNotificationsSection } from "@/features/settings/EmailNotificationsSection";
 import { StreamingServicesCard } from "@/features/settings/StreamingServicesCard";
 
 export function SettingsPage() {
@@ -48,8 +49,14 @@ export function SettingsPage() {
   const lang = (i18n.language?.startsWith("tr") ? "tr" : "en") as Language;
 
   React.useEffect(() => {
-    if (location.hash !== "#streaming-services") return;
-    const target = document.getElementById("streaming-services");
+    const hashId =
+      location.hash === "#streaming-services"
+        ? "streaming-services"
+        : location.hash === "#email-notifications"
+          ? "email-notifications"
+          : null;
+    if (!hashId) return;
+    const target = document.getElementById(hashId);
     if (!target || typeof target.scrollIntoView !== "function") return;
     const prefersReducedMotion =
       typeof window !== "undefined" &&
@@ -125,6 +132,11 @@ export function SettingsPage() {
   const pushConfigQuery = useQuery({
     queryKey: ["notifications", "push-config"],
     queryFn: () => api.notifications.pushConfig(),
+  });
+
+  const emailConfigQuery = useQuery({
+    queryKey: ["notifications", "email-config"],
+    queryFn: () => api.notifications.emailConfig(),
   });
 
   const sessionsQuery = useQuery({
@@ -223,12 +235,32 @@ export function SettingsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["notifications", "preferences"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications", "upcoming"] }),
+        queryClient.invalidateQueries({ queryKey: ["notifications", "email-config"] }),
       ]);
       await refreshProfile();
       flashSaved();
     },
-    onError: (err) =>
-      setErrorMessage(err instanceof ApiError ? err.message : "Notification preferences failed."),
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === "email_not_verified") {
+        setNotifPrefs((prev) =>
+          notifPrefsQuery.data
+            ? notifPrefsQuery.data
+            : { ...prev, channels: prev.channels.filter((c) => c !== "email") },
+        );
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["notifications", "email-config"] }),
+          queryClient.invalidateQueries({ queryKey: ["notifications", "preferences"] }),
+        ]);
+      }
+      const msg =
+        err instanceof ApiError && err.code === "email_not_verified"
+          ? t("settings:email.errors.notVerified")
+          : err instanceof ApiError
+            ? err.message
+            : t("settings:notifications.saveError");
+      setErrorMessage(msg);
+      toast.error(msg);
+    },
   });
 
   const testNotifMutation = useMutation({
@@ -669,7 +701,7 @@ export function SettingsPage() {
       <StreamingServicesCard regions={regionsQuery.data} regionsLoading={regionsQuery.isLoading} />
 
       {/* Notification Preferences & Web Push */}
-      <Card className="p-6 space-y-5">
+      <Card id="notification-preferences" className="p-6 space-y-5">
         <div className="flex items-center gap-2">
           <Bell className="h-5 w-5 text-violet-700 dark:text-violet-400" aria-hidden="true" />
           <h2 className="text-base font-bold">{t("settings:notifications.title")}</h2>
@@ -701,6 +733,44 @@ export function SettingsPage() {
               }}
             />
           </label>
+
+          <div className="space-y-1">
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <span>{t("settings:notifications.emailChannelToggle")}</span>
+              <Switch
+                checked={notifPrefs.channels.includes("email")}
+                aria-label={t("settings:notifications.emailChannelToggle")}
+                disabled={Boolean(
+                  emailConfigQuery.data?.requireVerifiedEmail &&
+                  !emailConfigQuery.data.emailConfirmed &&
+                  !notifPrefs.channels.includes("email"),
+                )}
+                aria-describedby={
+                  emailConfigQuery.data?.requireVerifiedEmail &&
+                  !emailConfigQuery.data.emailConfirmed &&
+                  !notifPrefs.channels.includes("email")
+                    ? "email-channel-verify-hint"
+                    : undefined
+                }
+                onCheckedChange={(checked) => {
+                  const base = notifPrefs.channels.filter((c) => c !== "email");
+                  const nextChannels: NotificationChannel[] = checked
+                    ? Array.from(new Set<NotificationChannel>(["in_app", ...base, "email"]))
+                    : base.length > 0
+                      ? base
+                      : ["in_app"];
+                  setNotifPrefs({ ...notifPrefs, channels: nextChannels });
+                }}
+              />
+            </label>
+            {emailConfigQuery.data?.requireVerifiedEmail &&
+              !emailConfigQuery.data.emailConfirmed &&
+              !notifPrefs.channels.includes("email") && (
+                <p id="email-channel-verify-hint" className="text-xs text-[var(--text-muted)]">
+                  {t("settings:notifications.emailChannelVerifyHint")}
+                </p>
+              )}
+          </div>
 
           <label className="flex items-center justify-between gap-4 cursor-pointer">
             <span>{t("settings:notifications.airedToggle")}</span>
@@ -830,6 +900,17 @@ export function SettingsPage() {
             </div>
           )}
         </div>
+
+        {/* Email verification, delivery status & independent recovery */}
+        <EmailNotificationsSection
+          userEmail={user?.email}
+          timeZone={preferences.timeZone}
+          lang={lang}
+          emailConfig={emailConfigQuery.data}
+          isLoading={emailConfigQuery.isLoading}
+          isError={emailConfigQuery.isError}
+          onRetry={() => void emailConfigQuery.refetch()}
+        />
       </Card>
 
       {/* Inline reminder rules management */}

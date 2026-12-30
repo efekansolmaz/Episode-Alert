@@ -18,6 +18,8 @@ const NAVIGATION_ROUTE_DENYLIST: RegExp[] = [
   /^\/health\//,
   /^\/swagger/,
   /^\/+reset-password(?:\/|\?|$)/i,
+  /^\/+verify-email(?:\/|\?|$)/i,
+  /^\/+unsubscribe(?:\/|\?|$)/i,
 ];
 
 try {

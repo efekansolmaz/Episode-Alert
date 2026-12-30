@@ -397,10 +397,47 @@ export function ReminderRulesManager() {
     queryFn: () => api.notifications.devices(),
   });
 
+  const emailConfigQuery = useQuery({
+    queryKey: ["notifications", "email-config"],
+    queryFn: () => api.notifications.emailConfig(),
+  });
+
   const hasEnabledWebPushRule = (rulesQuery.data ?? []).some((r) => r.isEnabled && r.channel === "web_push");
   const hasActivePushDevice = (devicesQuery.data ?? []).some((d) => d.isActive);
   const showMissingWebPushDeviceWarning =
     devicesQuery.isSuccess && hasEnabledWebPushRule && !hasActivePushDevice;
+
+  const hasEnabledEmailRule = (rulesQuery.data ?? []).some((r) => r.isEnabled && r.channel === "email");
+  const emailConfig = emailConfigQuery.data;
+  const emailWarning = React.useMemo(() => {
+    if (!emailConfigQuery.isSuccess || !emailConfig) return null;
+    if (!hasEnabledEmailRule && channel !== "email") return null;
+    if (emailConfig.requireVerifiedEmail && !emailConfig.emailConfirmed) {
+      return {
+        title: t("notifications:rules.emailUnverifiedTitle"),
+        body: t("notifications:rules.emailUnverifiedBody"),
+      };
+    }
+    if (emailConfig.unsubscribedAt) {
+      return {
+        title: t("notifications:rules.emailUnsubscribedTitle"),
+        body: t("notifications:rules.emailUnsubscribedBody"),
+      };
+    }
+    if (emailConfig.deliverySuppressedAt) {
+      return {
+        title: t("notifications:rules.emailSuppressedTitle"),
+        body: t("notifications:rules.emailSuppressedBody"),
+      };
+    }
+    if (!emailConfig.canDeliver) {
+      return {
+        title: t("notifications:rules.emailUnavailableTitle"),
+        body: t("notifications:rules.emailUnavailableBody"),
+      };
+    }
+    return null;
+  }, [channel, emailConfig, emailConfigQuery.isSuccess, hasEnabledEmailRule, t]);
 
   const invalidate = async () => {
     await Promise.all([
@@ -417,7 +454,12 @@ export function ReminderRulesManager() {
       void invalidate();
     },
     onError: (err) => {
-      const msg = err instanceof ApiError ? err.message : t("notifications:rules.createError");
+      const msg =
+        err instanceof ApiError && err.code === "email_not_verified"
+          ? t("notifications:rules.emailNotVerifiedError")
+          : err instanceof ApiError
+            ? err.message
+            : t("notifications:rules.createError");
       setError(msg);
       toast.error(msg);
     },
@@ -437,7 +479,12 @@ export function ReminderRulesManager() {
       void invalidate();
     },
     onError: (err) => {
-      const msg = err instanceof ApiError ? err.message : t("notifications:rules.updateError");
+      const msg =
+        err instanceof ApiError && err.code === "email_not_verified"
+          ? t("notifications:rules.emailNotVerifiedError")
+          : err instanceof ApiError
+            ? err.message
+            : t("notifications:rules.updateError");
       setError(msg);
       toast.error(msg);
     },
@@ -532,6 +579,30 @@ export function ReminderRulesManager() {
         </div>
       )}
 
+      {emailWarning && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-800 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <div className="space-y-1 min-w-0">
+              <p className="font-semibold text-amber-900 dark:text-amber-100">{emailWarning.title}</p>
+              <p className="text-amber-900/90 dark:text-amber-200/90">{emailWarning.body}</p>
+            </div>
+          </div>
+          <Link
+            to="/settings#email-notifications"
+            className="inline-flex items-center rounded-lg border border-amber-600/40 dark:border-amber-400/40 bg-amber-500/15 dark:bg-amber-400/10 px-3 py-1.5 font-medium text-amber-900 dark:text-amber-100 hover:bg-amber-500/25 dark:hover:bg-amber-400/20"
+          >
+            {t("notifications:rules.openEmailSettings")}
+          </Link>
+        </div>
+      )}
+
       <Card className="p-6 space-y-4">
         <div>
           <h2 className="text-base font-bold">{t("notifications:rules.title")}</h2>
@@ -612,6 +683,7 @@ export function ReminderRulesManager() {
             >
               <option value="in_app">{t("common:channels.in_app")}</option>
               <option value="web_push">{t("common:channels.web_push")}</option>
+              <option value="email">{t("common:channels.email")}</option>
             </Select>
           </div>
           <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending}>
