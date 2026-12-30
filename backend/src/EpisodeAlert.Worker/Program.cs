@@ -8,6 +8,7 @@ using EpisodeAlert.Application.Common;
 using EpisodeAlert.Application.Features;
 using EpisodeAlert.Application.Features.Notifications;
 using EpisodeAlert.Infrastructure;
+using EpisodeAlert.Infrastructure.Notifications;
 using EpisodeAlert.Infrastructure.Persistence;
 using EpisodeAlert.Worker;
 using Hangfire;
@@ -28,6 +29,7 @@ builder.Services.Configure<JobScheduleOptions>(builder.Configuration.GetSection(
 builder.Services.AddScoped<ICurrentUser, SystemCurrentUser>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+EmailNotificationStartupValidator.ValidateForStartup(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<WorkerJobs>();
 builder.Services.AddWorkerHealthChecks(builder.Configuration);
 

@@ -25,6 +25,23 @@ if (args is ["generate-vapid-keys"])
     return;
 }
 
+var emailCli = EmailOperationalCliParser.TryParse(args);
+if (!emailCli.IsValid)
+{
+    await Console.Error.WriteLineAsync(emailCli.ErrorMessage);
+    if (!string.IsNullOrWhiteSpace(emailCli.Usage))
+    {
+        await Console.Error.WriteLineAsync(emailCli.Usage);
+    }
+
+    Environment.ExitCode = 2;
+    return;
+}
+
+var isMigrateCli = args is ["migrate"];
+var isEmailCli = emailCli.Command != EmailCliCommandKind.None;
+var isMaintenanceCli = isMigrateCli || isEmailCli;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((ctx, services, lc) =>
@@ -58,10 +75,11 @@ builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer();
-if (builder.Environment.IsProduction() && !(args is ["migrate"]))
+if (builder.Environment.IsProduction() && !isMaintenanceCli)
 {
     var startupJwt = builder.Configuration.GetSection(JwtOptions.Section).Get<JwtOptions>() ?? new JwtOptions();
     startupJwt.ValidateForProduction();
+    EmailNotificationStartupValidator.ValidateForStartup(builder.Configuration, builder.Environment);
 }
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<Microsoft.Extensions.Options.IOptions<JwtOptions>, TimeProvider>((options, jwtOpt, timeProvider) =>
@@ -295,24 +313,11 @@ builder.Services.AddOptions<ForwardedHeadersOptions>()
 
 var app = builder.Build();
 
-if (args is ["migrate"])
+if (isMigrateCli)
 {
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<DatabaseSeeder>().SeedReferencePlatformsAsync(CancellationToken.None);
-    return;
-}
-
-var emailCli = EmailOperationalCliParser.TryParse(args);
-if (!emailCli.IsValid)
-{
-    await Console.Error.WriteLineAsync(emailCli.ErrorMessage);
-    if (!string.IsNullOrWhiteSpace(emailCli.Usage))
-    {
-        await Console.Error.WriteLineAsync(emailCli.Usage);
-    }
-
-    Environment.ExitCode = 2;
     return;
 }
 

@@ -1,10 +1,13 @@
 using System.Globalization;
 using System.Net.Mail;
+using System.Runtime.InteropServices;
+using System.Text;
 using EpisodeAlert.Application.Features.Notifications;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.Win32.SafeHandles;
 
 namespace EpisodeAlert.Infrastructure.Notifications;
 
@@ -60,6 +63,13 @@ public sealed class EmailNotificationOptions
     /// <summary>Email unsubscribe token lifetime in days (clamped 7..90).</summary>
     public int UnsubscribeTokenLifetimeDays { get; set; } = 30;
 
+    /// <summary>
+    /// When <c>true</c> in Production, startup fails fast if notification SMTP is not configured
+    /// (or if <see cref="Enabled"/> is <c>false</c>). Defaults to <c>false</c> so unconfigured SMTP
+    /// remains optional until explicitly required.
+    /// </summary>
+    public bool RequireConfiguredInProduction { get; set; }
+
     public bool GetRequireVerifiedEmail(bool isProduction) => RequireVerifiedEmail ?? isProduction;
     public TimeSpan GetMaxUnavailableDeferralWindow() => TimeSpan.FromHours(Math.Clamp(MaxUnavailableDeferralHours, 1, 72));
     public int GetMaxConsecutivePermanentFailures() => Math.Clamp(MaxConsecutivePermanentFailures, 1, 20);
@@ -97,13 +107,29 @@ public sealed class NotificationSmtpOptions
     private const int DefaultPort = 587;
     private const string DefaultFrom = "EpisodeAlert <no-reply@episodealert.local>";
     private const bool DefaultEnableSsl = true;
+    private const int MaxPasswordFileBytes = 16 * 1024;
+    private const uint FileTypeDisk = 1;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly string[] PlaceholderSenderDomains =
+    [
+        "example.com",
+        "example.org",
+        "example.net",
+        "example",
+        "invalid",
+        "localhost",
+        "local",
+    ];
 
     private readonly Dictionary<string, string> _keySources = new(StringComparer.OrdinalIgnoreCase);
+    private bool _passwordLoadedFromFile;
+    private string? _resolvedFilePassword;
 
     public string? Host { get; set; }
     public int Port { get; set; } = DefaultPort;
     public string? User { get; set; }
     public string? Password { get; set; }
+    public string? PasswordFile { get; set; }
     public string From { get; set; } = DefaultFrom;
     public bool EnableSsl { get; set; } = DefaultEnableSsl;
     public bool? UseAuthentication { get; set; }
@@ -129,6 +155,9 @@ public sealed class NotificationSmtpOptions
         target.Port = DefaultPort;
         target.User = null;
         target.Password = null;
+        target.PasswordFile = null;
+        target._passwordLoadedFromFile = false;
+        target._resolvedFilePassword = null;
         target.From = DefaultFrom;
         target.EnableSsl = DefaultEnableSsl;
         target.UseAuthentication = null;
@@ -163,9 +192,19 @@ public sealed class NotificationSmtpOptions
             target.User = userRaw;
         }
 
-        if (TryResolveValue(dedicated, legacy, "Password", target, out var passwordRaw, out _))
+        var dedicatedPassword = dedicated.GetSection("Password").Value;
+        var dedicatedPasswordFile = dedicated.GetSection("PasswordFile").Value;
+        var legacyPassword = legacy.GetSection("Password").Value;
+        var legacyPasswordFile = legacy.GetSection("PasswordFile").Value;
+
+        if (dedicatedPassword is not null || dedicatedPasswordFile is not null)
         {
-            target.Password = passwordRaw;
+            target.HasDedicatedSettings = true;
+            BindCredentialPair(dedicatedPassword, dedicatedPasswordFile, DedicatedSection, isDedicated: true, target);
+        }
+        else if (legacyPassword is not null || legacyPasswordFile is not null)
+        {
+            BindCredentialPair(legacyPassword, legacyPasswordFile, LegacySection, isDedicated: false, target);
         }
 
         if (TryResolveValue(dedicated, legacy, "From", target, out var fromRaw, out _))
@@ -205,6 +244,309 @@ public sealed class NotificationSmtpOptions
                 target.RecordRawInvalid(securityModeKey);
             }
         }
+    }
+
+    private static void BindCredentialPair(
+        string? rawPassword,
+        string? rawPasswordFile,
+        string sectionName,
+        bool isDedicated,
+        NotificationSmtpOptions target)
+    {
+        if (rawPassword is not null)
+        {
+            target._keySources["Password"] = sectionName;
+        }
+
+        if (rawPasswordFile is not null)
+        {
+            target._keySources["PasswordFile"] = sectionName;
+        }
+
+        var hasInlinePassword = !string.IsNullOrWhiteSpace(rawPassword);
+        var hasPasswordFilePath = !string.IsNullOrWhiteSpace(rawPasswordFile);
+        var passwordFileWhitespaceOnly = rawPasswordFile is not null && rawPasswordFile.Length > 0 && string.IsNullOrWhiteSpace(rawPasswordFile);
+        var passwordFileExplicitEmpty = rawPasswordFile is not null && rawPasswordFile.Length == 0;
+
+        if (hasInlinePassword && hasPasswordFilePath)
+        {
+            target.PasswordFile = rawPasswordFile;
+            target.RecordRawInvalid($"{sectionName}:PasswordFile");
+            return;
+        }
+
+        if (passwordFileWhitespaceOnly)
+        {
+            target.PasswordFile = rawPasswordFile;
+            target.RecordRawInvalid($"{sectionName}:PasswordFile");
+            return;
+        }
+
+        if (hasPasswordFilePath)
+        {
+            target.PasswordFile = rawPasswordFile;
+            target._keySources["Password"] = sectionName;
+            if (TryReadSecretFile(rawPasswordFile!.Trim(), out var secret))
+            {
+                target._resolvedFilePassword = secret;
+                target._passwordLoadedFromFile = true;
+                target.Password = secret;
+            }
+            else
+            {
+                target.RecordRawInvalid($"{sectionName}:PasswordFile");
+            }
+
+            return;
+        }
+
+        if (hasInlinePassword)
+        {
+            target.Password = rawPassword;
+            return;
+        }
+
+        if (passwordFileExplicitEmpty)
+        {
+            if (isDedicated)
+            {
+                target.PasswordFile = rawPasswordFile;
+                target.RecordRawInvalid($"{sectionName}:PasswordFile");
+            }
+
+            return;
+        }
+
+        if (rawPassword is not null)
+        {
+            target.Password = rawPassword;
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = false)]
+    private static extern uint GetFileType(SafeFileHandle hFile);
+
+    private static bool IsWindowsSpecialDeviceOrPipePath(string path) =>
+        path.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("//./", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(@"\\?\pipe\", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("//?/pipe/", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool TryReadSecretFile(string path, out string secret)
+    {
+        secret = string.Empty;
+        if (string.IsNullOrWhiteSpace(path) || path.IndexOf('\0') >= 0 || IsWindowsSpecialDeviceOrPipePath(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            var effectivePath = path;
+            var resolved = File.ResolveLinkTarget(path, returnFinalTarget: true);
+            if (resolved is DirectoryInfo)
+            {
+                return false;
+            }
+
+            if (resolved is not null)
+            {
+                if (!resolved.Exists)
+                {
+                    return false;
+                }
+
+                effectivePath = resolved.FullName;
+                if (IsWindowsSpecialDeviceOrPipePath(effectivePath))
+                {
+                    return false;
+                }
+            }
+
+            if (Directory.Exists(effectivePath) || !File.Exists(effectivePath))
+            {
+                return false;
+            }
+
+            var info = new FileInfo(effectivePath);
+            if (!info.Exists || (info.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
+            {
+                return false;
+            }
+
+            // Reject empty, oversized, and non-regular POSIX files (FIFOs, sockets, char/block devices) before opening.
+            if (info.Length <= 0 || info.Length > MaxPasswordFileBytes)
+            {
+                return false;
+            }
+
+            using var stream = new FileStream(effectivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!stream.CanSeek)
+            {
+                return false;
+            }
+
+            if (OperatingSystem.IsWindows() && GetFileType(stream.SafeFileHandle) != FileTypeDisk)
+            {
+                return false;
+            }
+
+            if (stream.Length <= 0 || stream.Length > MaxPasswordFileBytes)
+            {
+                return false;
+            }
+
+            var buffer = new byte[MaxPasswordFileBytes + 1];
+            var totalRead = 0;
+
+            while (totalRead < buffer.Length)
+            {
+                var read = stream.Read(buffer, totalRead, buffer.Length - totalRead);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+            }
+
+            if (totalRead == 0 || totalRead > MaxPasswordFileBytes)
+            {
+                return false;
+            }
+
+            var offset = 0;
+            if (totalRead >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+            {
+                offset = 3;
+            }
+
+            var decoded = StrictUtf8.GetString(buffer, offset, totalRead - offset);
+            var trimmed = decoded.TrimEnd('\r', '\n');
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.IndexOfAny(['\r', '\n', '\0']) >= 0)
+            {
+                return false;
+            }
+
+            secret = trimmed;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException or DecoderFallbackException)
+        {
+            secret = string.Empty;
+            return false;
+        }
+    }
+
+    internal bool TryResolveEffectivePassword(out string? password, out string? invalidKey)
+    {
+        if (_passwordLoadedFromFile)
+        {
+            password = _resolvedFilePassword;
+            invalidKey = null;
+            return true;
+        }
+
+        if (PasswordFile is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(Password) && !string.IsNullOrWhiteSpace(PasswordFile))
+            {
+                password = null;
+                invalidKey = KeyName("PasswordFile");
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(PasswordFile))
+            {
+                if (!string.IsNullOrWhiteSpace(Password) && PasswordFile.Length == 0)
+                {
+                    password = Password;
+                    invalidKey = null;
+                    return true;
+                }
+
+                password = null;
+                invalidKey = KeyName("PasswordFile");
+                return false;
+            }
+
+            if (TryReadSecretFile(PasswordFile.Trim(), out var fileSecret))
+            {
+                password = fileSecret;
+                invalidKey = null;
+                return true;
+            }
+
+            password = null;
+            invalidKey = KeyName("PasswordFile");
+            return false;
+        }
+
+        password = Password;
+        invalidKey = null;
+        return true;
+    }
+
+    internal static bool IsPlaceholderSenderDomain(string host)
+    {
+        var normalized = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalized) ||
+            normalized.StartsWith('.') ||
+            normalized.Contains("..", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        foreach (var domain in PlaceholderSenderDomains)
+        {
+            if (normalized.Equals(domain, StringComparison.Ordinal) ||
+                normalized.EndsWith("." + domain, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal bool TryResolveEffectiveSecurityMode(out SmtpSecurityMode effectiveMode)
+    {
+        if (SecurityMode is not null && SecurityMode.Length > 0)
+        {
+            if (string.IsNullOrWhiteSpace(SecurityMode) || SecurityMode.Any(char.IsControl))
+            {
+                effectiveMode = default;
+                return false;
+            }
+
+            switch (SecurityMode.Trim().ToLowerInvariant())
+            {
+                case "auto":
+                    effectiveMode = SmtpSecurityMode.Auto;
+                    return true;
+                case "starttls":
+                    effectiveMode = SmtpSecurityMode.StartTls;
+                    return true;
+                case "sslonconnect":
+                    effectiveMode = SmtpSecurityMode.SslOnConnect;
+                    return true;
+                case "none":
+                    effectiveMode = SmtpSecurityMode.None;
+                    return true;
+                default:
+                    effectiveMode = default;
+                    return false;
+            }
+        }
+
+        if (!EnableSsl)
+        {
+            effectiveMode = SmtpSecurityMode.None;
+            return true;
+        }
+
+        effectiveMode = Port == 465 ? SmtpSecurityMode.SslOnConnect : SmtpSecurityMode.StartTls;
+        return true;
     }
 
     private static bool TryResolveValue(
@@ -260,13 +602,18 @@ public sealed class NotificationSmtpOptions
             return new(SmtpConfigurationStatus.InvalidConfiguration, RawInvalidSettingKey);
         }
 
+        if (!TryResolveEffectivePassword(out var effectivePassword, out var passwordErrorKey))
+        {
+            return new(SmtpConfigurationStatus.InvalidConfiguration, passwordErrorKey);
+        }
+
         var hasHost = !string.IsNullOrWhiteSpace(Host);
         var hasUser = !string.IsNullOrWhiteSpace(User);
-        var hasPassword = !string.IsNullOrWhiteSpace(Password);
+        var hasPassword = !string.IsNullOrWhiteSpace(effectivePassword);
 
         if (!hasHost)
         {
-            if (hasUser || hasPassword || UseAuthentication == true || HasDedicatedSettings)
+            if (hasUser || hasPassword || UseAuthentication == true || HasDedicatedSettings || !string.IsNullOrWhiteSpace(PasswordFile))
             {
                 return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("Host"));
             }
@@ -296,18 +643,14 @@ public sealed class NotificationSmtpOptions
             return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("From"));
         }
 
-        SmtpSecurityMode effectiveMode;
-        if (!string.IsNullOrWhiteSpace(SecurityMode))
+        if (isProduction && IsPlaceholderSenderDomain(parsedFrom.Host))
         {
-            var rawMode = SecurityMode.Trim();
-            if (rawMode.Any(char.IsDigit) || !Enum.TryParse<SmtpSecurityMode>(rawMode, ignoreCase: true, out effectiveMode) || !Enum.IsDefined(effectiveMode))
-            {
-                return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("SecurityMode"));
-            }
+            return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("From"));
         }
-        else
+
+        if (!TryResolveEffectiveSecurityMode(out var effectiveMode))
         {
-            effectiveMode = EnableSsl ? SmtpSecurityMode.Auto : SmtpSecurityMode.None;
+            return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("SecurityMode"));
         }
 
         if (effectiveMode == SmtpSecurityMode.SslOnConnect && Port == 25)
@@ -315,18 +658,21 @@ public sealed class NotificationSmtpOptions
             return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("SecurityMode"));
         }
 
-        bool authActive;
+        if (isProduction && effectiveMode is SmtpSecurityMode.None or SmtpSecurityMode.Auto)
+        {
+            return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("SecurityMode"));
+        }
+
         if (UseAuthentication == true)
         {
             if (!hasUser || !hasPassword)
             {
                 return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName(!hasUser ? "User" : "Password"));
             }
-            authActive = true;
         }
         else if (UseAuthentication == false)
         {
-            authActive = false;
+            // Explicit unauthenticated relay (still requires TLS in Production).
         }
         else
         {
@@ -334,12 +680,6 @@ public sealed class NotificationSmtpOptions
             {
                 return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName(!hasUser ? "User" : "Password"));
             }
-            authActive = hasUser;
-        }
-
-        if (isProduction && authActive && effectiveMode == SmtpSecurityMode.None)
-        {
-            return new(SmtpConfigurationStatus.InvalidConfiguration, KeyName("SecurityMode"));
         }
 
         return new(SmtpConfigurationStatus.Configured, null);
@@ -347,6 +687,61 @@ public sealed class NotificationSmtpOptions
 }
 
 public sealed record SmtpConfigurationValidationResult(SmtpConfigurationStatus Status, string? InvalidSettingKey);
+
+/// <summary>
+/// Fails fast at startup in Production when notification SMTP configuration is invalid,
+/// or when unconfigured SMTP is explicitly prohibited via
+/// <see cref="EmailNotificationOptions.RequireConfiguredInProduction"/>.
+/// Exception messages expose only static guidance and bounded configuration key names.
+/// </summary>
+public static class EmailNotificationStartupValidator
+{
+    public static void ValidateForStartup(IConfiguration configuration, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+
+        if (!environment.IsProduction())
+        {
+            return;
+        }
+
+        var emailOptions = configuration.GetSection(EmailNotificationOptions.Section).Get<EmailNotificationOptions>()
+            ?? new EmailNotificationOptions();
+        var smtp = new NotificationSmtpOptions();
+        NotificationSmtpOptions.BindFromConfiguration(configuration, smtp);
+        var validation = smtp.ValidateConfiguration(isProduction: true);
+
+        if (!emailOptions.Enabled)
+        {
+            if (emailOptions.RequireConfiguredInProduction)
+            {
+                throw new InvalidOperationException(
+                    "Notification email configuration is invalid in Production: Notifications:Email:RequireConfiguredInProduction cannot be true while Notifications:Email:Enabled is false.");
+            }
+
+            if (smtp.HasDedicatedSettings && validation.Status == SmtpConfigurationStatus.InvalidConfiguration)
+            {
+                throw new InvalidOperationException(
+                    $"Notification email SMTP configuration is invalid in Production (setting={validation.InvalidSettingKey}). Fix the configuration before starting the service.");
+            }
+
+            return;
+        }
+
+        if (validation.Status == SmtpConfigurationStatus.InvalidConfiguration)
+        {
+            throw new InvalidOperationException(
+                $"Notification email SMTP configuration is invalid in Production (setting={validation.InvalidSettingKey}). Fix the configuration before starting the service.");
+        }
+
+        if (validation.Status == SmtpConfigurationStatus.NotConfigured && emailOptions.RequireConfiguredInProduction)
+        {
+            throw new InvalidOperationException(
+                "Notification email SMTP configuration is required in Production (Notifications:Email:RequireConfiguredInProduction=true), but no SMTP host is configured (set Notifications:Email:Smtp:Host or Smtp:Host).");
+        }
+    }
+}
 
 /// <summary>
 /// Evaluates notification-email operational readiness without failing startup or exposing SMTP secrets.
