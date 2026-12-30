@@ -33,6 +33,7 @@ public sealed class EmailOutboxDispatcher(
 
     // Optional deterministic test hooks (never set in production).
     internal Action<Guid>? OnFinalizeTerminalEntered { get; set; }
+    internal Func<Guid, Task>? BeforePreSendEvaluationAsync { get; set; }
     internal Func<Guid, Task>? AfterOutboxLockedInFinalizeAsync { get; set; }
     internal Func<Guid, Task>? BeforeLockPreferencesAsync { get; set; }
     internal Func<Guid, Task>? BeforeFinalizeTerminalSaveAsync { get; set; }
@@ -115,8 +116,7 @@ public sealed class EmailOutboxDispatcher(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Pre-SMTP failure evaluating half-open email probe candidate (outboxId={OutboxId}); recording retry/failure.", item.Id);
-            await RecordPoisonFailureSafelyAsync(item, expectedLeaseExpiry, ex);
+            await RecordPreSendFailureSafelyAsync(item, expectedLeaseExpiry, ex, EmailPreSendStage.InfrastructureLookup);
             return 0;
         }
 
@@ -134,10 +134,11 @@ public sealed class EmailOutboxDispatcher(
 
         var smtpAttempted = false;
         var probeResolved = false;
+        var preSendStage = EmailPreSendStage.InfrastructureLookup;
         try
         {
-            var payload = NotificationPayload.Deserialize(item.Payload);
-            var request = BuildEmailRequest(item, preCheck, payload, clock.GetUtcNow());
+            var payload = preCheck.ValidatedPayload!;
+            var request = BuildEmailRequest(item, preCheck, payload, clock.GetUtcNow(), ref preSendStage);
 
             // Once SMTP I/O begins, the row must NEVER be immediately released back to Pending as unstarted.
             smtpAttempted = true;
@@ -171,8 +172,7 @@ public sealed class EmailOutboxDispatcher(
 
             if (!smtpAttempted)
             {
-                logger.LogError(ex, "Pre-SMTP failure during half-open email probe (outboxId={OutboxId}); recording retry/failure.", item.Id);
-                await RecordPoisonFailureSafelyAsync(item, expectedLeaseExpiry, ex);
+                await RecordPreSendFailureSafelyAsync(item, expectedLeaseExpiry, ex, preSendStage);
             }
             else
             {
@@ -187,14 +187,17 @@ public sealed class EmailOutboxDispatcher(
         ClaimedEmailOutboxItem item,
         PreSendDecision preCheck,
         NotificationPayload payload,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        ref EmailPreSendStage preSendStage)
     {
+        preSendStage = EmailPreSendStage.InfrastructureLookup;
         var token = unsubscribeTokenService.CreateToken(item.UserId, now);
         if (string.IsNullOrWhiteSpace(token))
         {
             throw new InvalidOperationException("Unsubscribe token generation returned an empty value.");
         }
 
+        preSendStage = EmailPreSendStage.PayloadValidation;
         var baseUrl = publicUrlProvider.GetPublicBaseUrl();
         var encodedToken = Uri.EscapeDataString(token);
         var unsubscribePageUrl = new Uri(baseUrl, $"/unsubscribe?token={encodedToken}").ToString();
@@ -266,6 +269,7 @@ public sealed class EmailOutboxDispatcher(
 
                 var item = claimed[index];
                 var smtpAttempted = false;
+                var preSendStage = EmailPreSendStage.InfrastructureLookup;
                 try
                 {
                     var preCheck = await EvaluatePreSendAsync(item, loopNow, ct);
@@ -277,8 +281,8 @@ public sealed class EmailOutboxDispatcher(
                         continue;
                     }
 
-                    var payload = NotificationPayload.Deserialize(item.Payload);
-                    var request = BuildEmailRequest(item, preCheck, payload, loopNow);
+                    var payload = preCheck.ValidatedPayload!;
+                    var request = BuildEmailRequest(item, preCheck, payload, loopNow, ref preSendStage);
 
                     var admission = live.CreateClosedAdmission();
 
@@ -305,8 +309,7 @@ public sealed class EmailOutboxDispatcher(
                     firstUnstartedIndex = index + 1;
                     if (!smtpAttempted)
                     {
-                        logger.LogError(ex, "Pre-SMTP failure dispatching email outbox message (outboxId={OutboxId}); recording retry/failure.", item.Id);
-                        await RecordPoisonFailureSafelyAsync(item, expectedLeaseExpiry, ex);
+                        await RecordPreSendFailureSafelyAsync(item, expectedLeaseExpiry, ex, preSendStage);
                     }
                     else
                     {
@@ -334,20 +337,26 @@ public sealed class EmailOutboxDispatcher(
         string Locale,
         string? SkipReason,
         DeliveryStatus? ExistingHistoryStatus,
-        string? ExistingHistoryError)
+        string? ExistingHistoryError,
+        NotificationPayload? ValidatedPayload)
     {
-        public static PreSendDecision Send(string address, string? displayName, string locale) =>
-            new(true, address, displayName, locale, null, null, null);
+        public static PreSendDecision Send(string address, string? displayName, string locale, NotificationPayload validatedPayload) =>
+            new(true, address, displayName, locale, null, null, null, validatedPayload);
 
         public static PreSendDecision ConvergeExisting(DeliveryStatus status, string? error) =>
-            new(false, null, null, "en", null, status, error);
+            new(false, null, null, "en", null, status, error, null);
 
         public static PreSendDecision Suppress(string reason) =>
-            new(false, null, null, "en", reason, null, null);
+            new(false, null, null, "en", reason, null, null, null);
     }
 
     private async Task<PreSendDecision> EvaluatePreSendAsync(ClaimedEmailOutboxItem item, DateTimeOffset now, CancellationToken ct)
     {
+        if (BeforePreSendEvaluationAsync is { } beforePreSendHook)
+        {
+            await beforePreSendHook(item.Id);
+        }
+
         await using var scope = scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
 
@@ -461,9 +470,9 @@ public sealed class EmailOutboxDispatcher(
             }
         }
 
-        var payload = NotificationPayload.Deserialize(item.Payload);
+        var payload = EmailPreSendFailureClassifier.ValidateAndDeserializePayload(item.Payload, item.NotificationType);
         var locale = string.Equals(payload.Locale, "tr", StringComparison.OrdinalIgnoreCase) ? "tr" : "en";
-        return PreSendDecision.Send(user.Email, user.DisplayName, locale);
+        return PreSendDecision.Send(user.Email, user.DisplayName, locale, payload);
     }
 
     private async Task HandlePreSendSkipAsync(
@@ -706,12 +715,24 @@ public sealed class EmailOutboxDispatcher(
         metrics.RecordOutboxMessageOutcome("email", "dead_lettered");
     }
 
-    private async Task RecordPoisonFailureSafelyAsync(ClaimedEmailOutboxItem item, DateTimeOffset expectedLeaseExpiry, Exception ex)
+    private async Task RecordPreSendFailureSafelyAsync(
+        ClaimedEmailOutboxItem item,
+        DateTimeOffset expectedLeaseExpiry,
+        Exception ex,
+        EmailPreSendStage stage)
     {
+        var classification = EmailPreSendFailureClassifier.Classify(ex, stage);
+        logger.LogError(
+            "Pre-SMTP failure dispatching email outbox message (outboxId={OutboxId}, kind={FailureKind}, code={ErrorCode}, exceptionType={ExceptionType}); recording retry/failure.",
+            item.Id,
+            classification.Kind,
+            classification.ErrorCode,
+            ex.GetType().Name);
+
         try
         {
             var nextRetry = item.RetryCount + 1;
-            var safeError = NotificationOutboxMessage.SafeTruncate($"pre_send_error:{ex.GetType().Name}", 2000);
+            var safeError = NotificationOutboxMessage.SafeTruncate(classification.ErrorCode, 2000);
             if (nextRetry <= NotificationOutboxMessage.MaxRetries)
             {
                 await ScheduleTransientRetryAsync(item, expectedLeaseExpiry, safeError, CancellationToken.None);
@@ -731,7 +752,11 @@ public sealed class EmailOutboxDispatcher(
         }
         catch (Exception persistEx)
         {
-            logger.LogWarning(persistEx, "Failed to record poison failure for email outbox message (outboxId={OutboxId}).", item.Id);
+            logger.LogWarning(
+                "Failed to record pre-send failure for email outbox message (outboxId={OutboxId}, code={ErrorCode}, persistErrorType={PersistErrorType}).",
+                item.Id,
+                classification.ErrorCode,
+                persistEx.GetType().Name);
         }
     }
 
