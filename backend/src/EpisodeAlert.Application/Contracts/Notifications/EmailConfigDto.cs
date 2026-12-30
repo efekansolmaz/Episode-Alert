@@ -19,4 +19,9 @@ public sealed record EmailConfigDto(
     DateTimeOffset? DeliverySuppressedAt,
     string? DeliverySuppressionReason,
     int FailureCount,
-    DateTimeOffset? LastDeliveredAt);
+    DateTimeOffset? LastDeliveredAt,
+    string? ConfigFingerprint = null,
+    string? ConfigSource = null,
+    string? EffectiveSecurityMode = null,
+    string? CredentialMode = null,
+    string? InvalidSettingKey = null);

@@ -62,7 +62,10 @@ public static class DependencyInjection
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.Section));
         services.Configure<AppOptions>(configuration.GetSection(AppOptions.Section));
         services.Configure<SmtpOptions>(configuration.GetSection(SmtpOptions.Section));
-        services.Configure<EmailNotificationOptions>(configuration.GetSection(EmailNotificationOptions.Section));
+        services.AddOptions<EmailNotificationOptions>()
+            .Configure(options => EmailNotificationOptions.BindFromConfiguration(configuration, options));
+        services.AddSingleton<IOptionsChangeTokenSource<EmailNotificationOptions>>(
+            new ConfigurationChangeTokenSource<EmailNotificationOptions>(configuration));
         services.AddOptions<NotificationSmtpOptions>()
             .Configure(options => NotificationSmtpOptions.BindFromConfiguration(configuration, options));
         services.AddSingleton<IOptionsChangeTokenSource<NotificationSmtpOptions>>(
@@ -362,6 +365,7 @@ public static class DependencyInjection
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MailKitNotificationEmailTransport>>()));
         services.AddSingleton<ISmtpCircuitBreaker, PostgresSmtpCircuitBreaker>();
         services.AddSingleton<IEmailDeliveryAvailabilityService, EmailDeliveryAvailabilityService>();
+        services.AddSingleton<IEmailConfigDiagnosticsProvider, EmailConfigDiagnosticsProvider>();
         services.AddSingleton<IEmailUnsubscribeTokenService, DataProtectionEmailUnsubscribeTokenService>();
         services.AddScoped<IEmailVerificationSender, EmailVerificationSender>();
         services.AddScoped<EmailOperationalRecoveryService>();

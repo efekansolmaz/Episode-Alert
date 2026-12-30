@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EpisodeAlert.API.Common;
 using EpisodeAlert.Application;
 using EpisodeAlert.Application.Abstractions;
+using EpisodeAlert.Application.Features.Notifications;
 using EpisodeAlert.Infrastructure;
 using EpisodeAlert.Infrastructure.Auth;
 using EpisodeAlert.Infrastructure.Notifications;
@@ -60,6 +61,10 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+if (!isMaintenanceCli)
+{
+    builder.Services.AddEmailConfigDiagnosticsMonitoring(EmailConfigDiagnosticValues.Services.Api);
+}
 builder.Services.AddHostedService<AvailabilitySyncBackgroundService>();
 
 builder.Services.Configure<ApiBehaviorOptions>(o => o.SuppressModelStateInvalidFilter = true);

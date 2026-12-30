@@ -1,3 +1,4 @@
+using EpisodeAlert.Application.Common;
 using EpisodeAlert.Application.Features.Notifications;
 using EpisodeAlert.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +14,8 @@ public sealed class EmailOutboxWorkerService(
     IServiceScopeFactory scopes,
     IEmailNotificationRuntimeOptions runtimeOptions,
     ILogger<EmailOutboxWorkerService> logger,
-    TimeProvider? clock = null) : BackgroundService
+    TimeProvider? clock = null,
+    EpisodeAlertMetrics? metrics = null) : BackgroundService
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -29,17 +31,11 @@ public sealed class EmailOutboxWorkerService(
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var dispatcher = scope.ServiceProvider.GetRequiredService<EmailOutboxDispatcher>();
-                await dispatcher.DispatchOnceAsync(stoppingToken);
+                await RunPollIterationAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Email outbox worker poll iteration failed.");
             }
 
             var delay = runtimeOptions.EmailWorkerPollInterval;
@@ -51,6 +47,28 @@ public sealed class EmailOutboxWorkerService(
             {
                 break;
             }
+        }
+    }
+
+    internal async Task RunPollIterationAsync(CancellationToken ct)
+    {
+        var started = _clock.GetTimestamp();
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var dispatcher = scope.ServiceProvider.GetRequiredService<EmailOutboxDispatcher>();
+            await dispatcher.DispatchOnceAsync(ct);
+            metrics?.RecordEmailWorkerPoll("ok", _clock.GetElapsedTime(started).TotalMilliseconds);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            metrics?.RecordEmailWorkerPoll("cancelled", _clock.GetElapsedTime(started).TotalMilliseconds);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            metrics?.RecordEmailWorkerPoll("error", _clock.GetElapsedTime(started).TotalMilliseconds);
+            logger.LogError(ex, "Email outbox worker poll iteration failed.");
         }
     }
 
