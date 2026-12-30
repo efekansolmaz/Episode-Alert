@@ -18,6 +18,9 @@
     <Using Include="FluentAssertions" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\EpisodeAlert.UnitTests\TestHelpers\*.cs" Link="TestHelpers\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\EpisodeAlert.API\EpisodeAlert.API.csproj" />
     <ProjectReference Include="..\..\src\EpisodeAlert.Infrastructure\EpisodeAlert.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\EpisodeAlert.Worker\EpisodeAlert.Worker.csproj" />
