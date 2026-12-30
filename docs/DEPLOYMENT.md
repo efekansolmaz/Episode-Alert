@@ -273,6 +273,41 @@ To capture emails locally without external credentials:
    ```
 3. Inspect captured messages at http://127.0.0.1:8025.
 
+### Configuration Drift Diagnostics & Fingerprinting
+
+Both `api` and `worker` share a single deterministic, sanitized configuration diagnostics evaluator (`EmailConfigDiagnosticsEvaluator`) and emit the same JSON schema:
+
+```json
+{
+  "service": "worker",
+  "status": "Configured",
+  "configSource": "dedicated_email_smtp",
+  "effectiveSecurityMode": "starttls",
+  "credentialMode": "password_file",
+  "configFingerprint": "v1:0123456789abcdef0123456789abcdef",
+  "invalidSettingKey": null
+}
+```
+
+* **API surfaces:**
+  * Authenticated HTTP `GET /api/notifications/email/config` includes `configFingerprint`, `configSource`, `effectiveSecurityMode`, `credentialMode`, and `invalidSettingKey` alongside existing readiness fields.
+  * CLI `dotnet EpisodeAlert.API.dll email-diagnostics` includes the same fields together with live circuit-breaker state and outbox counts.
+* **Worker CLI (read-only, zero DB/Hangfire/SMTP startup):**
+  ```bash
+  dotnet EpisodeAlert.Worker.dll email-config-check
+  ```
+  * Runs before Hangfire initialization, hosted services, startup validation, and `app.Run()`.
+  * Never opens database or SMTP connections.
+  * Exits `0` whenever sanitized diagnostics JSON is successfully emitted — including when `status` is `InvalidConfiguration`. Exits non-zero only on invalid CLI arguments (`2`) or internal diagnostics/output failure (`1`).
+* **Fingerprint format & parity:**
+  * Format: `v1:<32 lowercase hex chars>` (first 128 bits of SHA-256 over normalized canonical effective settings).
+  * Changes when effective behavior changes (environment mode, enabled/verification flags, status, invalid key, source, normalized host/port/From, effective TLS mode, auth mode, credential mode, credential presence booleans, normalized `App__PublicUrl`, or clamped operational timeouts/limits).
+  * **Password-only rotation and `PasswordFile` path changes intentionally do not change the fingerprint**, as long as credential mode and password presence remain unchanged.
+  * Compare `configFingerprint` between API and Worker: matching values confirm parity; differing values indicate configuration drift between services.
+* **Startup & reload logging:** Both services emit structured sanitized logs at startup and only when the effective fingerprint changes on configuration reload (unchanged reloads and password-only rotations are suppressed).
+* **Secret-handling guarantees:** Diagnostics, logs, and JSON output never include raw passwords, password-file contents, `PasswordFile` paths, raw usernames, raw SMTP hostnames, raw `From` addresses, tokens, connection strings, JWT keys, or DataProtection secrets.
+* **Worker email poll metric:** `EpisodeAlertMetrics` emits `episodealert.email.worker.poll.duration_ms` (histogram, unit `ms`) with a single bounded tag `outcome` (`ok`, `error`, or `cancelled`) and zero high-cardinality/PII labels.
+
 ### Operator recovery CLI (run inside API container or host with DB access)
 
 These commands expose only aggregate diagnostics (zero PII, email addresses, hostnames, credentials, or tokens) and never delete original terminal history rows:

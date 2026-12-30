@@ -70,6 +70,114 @@ public sealed class EmailNotificationOptions
     /// </summary>
     public bool RequireConfiguredInProduction { get; set; }
 
+    internal bool HasBindingError { get; private set; }
+    internal string? InvalidSettingKey { get; private set; }
+
+    /// <summary>
+    /// Safely binds <c>Notifications:Email</c> options without throwing <c>ConfigurationBinder</c> exceptions
+    /// or leaking raw malformed configuration values during startup or options reload.
+    /// </summary>
+    public static void BindFromConfiguration(IConfiguration configuration, EmailNotificationOptions target)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(target);
+
+        var section = configuration.GetSection(Section);
+        target.HasBindingError = false;
+        target.InvalidSettingKey = null;
+        target.Enabled = true;
+        target.RequireVerifiedEmail = null;
+        target.MaxUnavailableDeferralHours = 24;
+        target.MaxConsecutivePermanentFailures = 3;
+        target.ConfigFailureCooldownSeconds = 300;
+        target.TransientCircuitBreakerThreshold = 5;
+        target.SmtpOperationTimeoutSeconds = 8;
+        target.PerMessageTimeoutSeconds = 12;
+        target.HalfOpenProbeLeaseSeconds = 60;
+        target.EmailWorkerPollSeconds = 5;
+        target.EmailWorkerAdmissionBudgetSeconds = 15;
+        target.EmailWorkerBatchSize = 20;
+        target.EmailVerificationTokenLifetimeHours = 24;
+        target.UnsubscribeTokenLifetimeDays = 30;
+        target.RequireConfiguredInProduction = false;
+
+        TryBindBool(section, nameof(Enabled), target, v => target.Enabled = v);
+        TryBindNullableBool(section, nameof(RequireVerifiedEmail), target, v => target.RequireVerifiedEmail = v);
+        TryBindInt(section, nameof(MaxUnavailableDeferralHours), target, v => target.MaxUnavailableDeferralHours = v);
+        TryBindInt(section, nameof(MaxConsecutivePermanentFailures), target, v => target.MaxConsecutivePermanentFailures = v);
+        TryBindInt(section, nameof(ConfigFailureCooldownSeconds), target, v => target.ConfigFailureCooldownSeconds = v);
+        TryBindInt(section, nameof(TransientCircuitBreakerThreshold), target, v => target.TransientCircuitBreakerThreshold = v);
+        TryBindInt(section, nameof(SmtpOperationTimeoutSeconds), target, v => target.SmtpOperationTimeoutSeconds = v);
+        TryBindInt(section, nameof(PerMessageTimeoutSeconds), target, v => target.PerMessageTimeoutSeconds = v);
+        TryBindInt(section, nameof(HalfOpenProbeLeaseSeconds), target, v => target.HalfOpenProbeLeaseSeconds = v);
+        TryBindInt(section, nameof(EmailWorkerPollSeconds), target, v => target.EmailWorkerPollSeconds = v);
+        TryBindInt(section, nameof(EmailWorkerAdmissionBudgetSeconds), target, v => target.EmailWorkerAdmissionBudgetSeconds = v);
+        TryBindInt(section, nameof(EmailWorkerBatchSize), target, v => target.EmailWorkerBatchSize = v);
+        TryBindInt(section, nameof(EmailVerificationTokenLifetimeHours), target, v => target.EmailVerificationTokenLifetimeHours = v);
+        TryBindInt(section, nameof(UnsubscribeTokenLifetimeDays), target, v => target.UnsubscribeTokenLifetimeDays = v);
+        TryBindBool(section, nameof(RequireConfiguredInProduction), target, v => target.RequireConfiguredInProduction = v);
+    }
+
+    private static void TryBindBool(IConfigurationSection section, string key, EmailNotificationOptions target, Action<bool> assign)
+    {
+        var raw = section.GetSection(key).Value;
+        if (string.IsNullOrEmpty(raw))
+        {
+            return;
+        }
+
+        if (bool.TryParse(raw.Trim(), out var parsed))
+        {
+            assign(parsed);
+        }
+        else
+        {
+            target.RecordBindingError(key);
+        }
+    }
+
+    private static void TryBindNullableBool(IConfigurationSection section, string key, EmailNotificationOptions target, Action<bool?> assign)
+    {
+        var raw = section.GetSection(key).Value;
+        if (string.IsNullOrEmpty(raw))
+        {
+            return;
+        }
+
+        if (bool.TryParse(raw.Trim(), out var parsed))
+        {
+            assign(parsed);
+        }
+        else
+        {
+            target.RecordBindingError(key);
+        }
+    }
+
+    private static void TryBindInt(IConfigurationSection section, string key, EmailNotificationOptions target, Action<int> assign)
+    {
+        var raw = section.GetSection(key).Value;
+        if (string.IsNullOrEmpty(raw))
+        {
+            return;
+        }
+
+        if (int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            assign(parsed);
+        }
+        else
+        {
+            target.RecordBindingError(key);
+        }
+    }
+
+    private void RecordBindingError(string key)
+    {
+        HasBindingError = true;
+        InvalidSettingKey ??= $"{Section}:{key}";
+    }
+
     public bool GetRequireVerifiedEmail(bool isProduction) => RequireVerifiedEmail ?? isProduction;
     public TimeSpan GetMaxUnavailableDeferralWindow() => TimeSpan.FromHours(Math.Clamp(MaxUnavailableDeferralHours, 1, 72));
     public int GetMaxConsecutivePermanentFailures() => Math.Clamp(MaxConsecutivePermanentFailures, 1, 20);
@@ -124,6 +232,7 @@ public sealed class NotificationSmtpOptions
     private readonly Dictionary<string, string> _keySources = new(StringComparer.OrdinalIgnoreCase);
     private bool _passwordLoadedFromFile;
     private string? _resolvedFilePassword;
+    private bool _hasInvalidCredentialPair;
 
     public string? Host { get; set; }
     public int Port { get; set; } = DefaultPort;
@@ -158,6 +267,7 @@ public sealed class NotificationSmtpOptions
         target.PasswordFile = null;
         target._passwordLoadedFromFile = false;
         target._resolvedFilePassword = null;
+        target._hasInvalidCredentialPair = false;
         target.From = DefaultFrom;
         target.EnableSsl = DefaultEnableSsl;
         target.UseAuthentication = null;
@@ -275,6 +385,7 @@ public sealed class NotificationSmtpOptions
 
         if (hasInlinePassword && hasPasswordFilePath)
         {
+            target._hasInvalidCredentialPair = true;
             target.PasswordFile = rawPasswordFile;
             target.RecordRawInvalid($"{sectionName}:PasswordFile");
             return;
@@ -282,6 +393,7 @@ public sealed class NotificationSmtpOptions
 
         if (passwordFileWhitespaceOnly)
         {
+            target._hasInvalidCredentialPair = true;
             target.PasswordFile = rawPasswordFile;
             target.RecordRawInvalid($"{sectionName}:PasswordFile");
             return;
@@ -299,6 +411,7 @@ public sealed class NotificationSmtpOptions
             }
             else
             {
+                target._hasInvalidCredentialPair = true;
                 target.RecordRawInvalid($"{sectionName}:PasswordFile");
             }
 
@@ -315,6 +428,7 @@ public sealed class NotificationSmtpOptions
         {
             if (isDedicated && (rawPassword is null || rawPassword.Length == 0))
             {
+                target._hasInvalidCredentialPair = true;
                 target.PasswordFile = rawPasswordFile;
                 target.RecordRawInvalid($"{sectionName}:PasswordFile");
                 return;
@@ -595,6 +709,83 @@ public sealed class NotificationSmtpOptions
         return $"{section}:{key}";
     }
 
+    internal string ResolveConfigSource()
+    {
+        var hasDedicated = HasDedicatedSettings;
+        var hasLegacy = false;
+        foreach (var source in _keySources.Values)
+        {
+            if (string.Equals(source, DedicatedSection, StringComparison.Ordinal))
+            {
+                hasDedicated = true;
+            }
+            else if (string.Equals(source, LegacySection, StringComparison.Ordinal))
+            {
+                hasLegacy = true;
+            }
+        }
+
+        if (hasDedicated && hasLegacy)
+        {
+            return EmailConfigDiagnosticValues.ConfigSources.MixedDedicatedOverlay;
+        }
+
+        if (hasDedicated)
+        {
+            return EmailConfigDiagnosticValues.ConfigSources.DedicatedEmailSmtp;
+        }
+
+        if (hasLegacy)
+        {
+            return EmailConfigDiagnosticValues.ConfigSources.LegacySmtp;
+        }
+
+        var hasDirectValue = !string.IsNullOrWhiteSpace(Host)
+            || !string.IsNullOrWhiteSpace(User)
+            || !string.IsNullOrWhiteSpace(Password)
+            || !string.IsNullOrWhiteSpace(PasswordFile)
+            || UseAuthentication is not null
+            || !string.IsNullOrWhiteSpace(SecurityMode);
+        return hasDirectValue
+            ? EmailConfigDiagnosticValues.ConfigSources.LegacySmtp
+            : EmailConfigDiagnosticValues.ConfigSources.None;
+    }
+
+    internal string ResolveCredentialMode(out bool hasPassword)
+    {
+        if (_hasInvalidCredentialPair)
+        {
+            hasPassword = false;
+            return EmailConfigDiagnosticValues.CredentialModes.Invalid;
+        }
+
+        if (RawInvalidSettingKey is not null &&
+            RawInvalidSettingKey.EndsWith(":PasswordFile", StringComparison.Ordinal))
+        {
+            hasPassword = false;
+            return EmailConfigDiagnosticValues.CredentialModes.Invalid;
+        }
+
+        if (!TryResolveEffectivePassword(out var effectivePassword, out _))
+        {
+            hasPassword = false;
+            return EmailConfigDiagnosticValues.CredentialModes.Invalid;
+        }
+
+        hasPassword = !string.IsNullOrWhiteSpace(effectivePassword);
+        if (_passwordLoadedFromFile || !string.IsNullOrWhiteSpace(PasswordFile))
+        {
+            return EmailConfigDiagnosticValues.CredentialModes.PasswordFile;
+        }
+
+        if (hasPassword)
+        {
+            return EmailConfigDiagnosticValues.CredentialModes.InlinePassword;
+        }
+
+        return EmailConfigDiagnosticValues.CredentialModes.None;
+    }
+
     /// <summary>
     /// Performs pure structural validation without opening any network connection or throwing exceptions.
     /// Returns only a bounded setting key name on failure (never values, hostnames, or credentials).
@@ -710,8 +901,14 @@ public static class EmailNotificationStartupValidator
             return;
         }
 
-        var emailOptions = configuration.GetSection(EmailNotificationOptions.Section).Get<EmailNotificationOptions>()
-            ?? new EmailNotificationOptions();
+        var emailOptions = new EmailNotificationOptions();
+        EmailNotificationOptions.BindFromConfiguration(configuration, emailOptions);
+        if (emailOptions.HasBindingError)
+        {
+            throw new InvalidOperationException(
+                $"Notification email configuration is invalid in Production (setting={emailOptions.InvalidSettingKey}). Fix the configuration before starting the service.");
+        }
+
         var smtp = new NotificationSmtpOptions();
         NotificationSmtpOptions.BindFromConfiguration(configuration, smtp);
         var validation = smtp.ValidateConfiguration(isProduction: true);
@@ -824,7 +1021,10 @@ public sealed class EmailNotificationConfig : IEmailNotificationConfig, IEmailNo
 
     private SmtpConfigurationValidationResult EvaluateValidation()
     {
-        var result = _smtpOptions.CurrentValue.ValidateConfiguration(_env.IsProduction());
+        var emailOptions = _emailOptions.CurrentValue;
+        var result = emailOptions.HasBindingError
+            ? new SmtpConfigurationValidationResult(SmtpConfigurationStatus.InvalidConfiguration, emailOptions.InvalidSettingKey)
+            : _smtpOptions.CurrentValue.ValidateConfiguration(_env.IsProduction());
         if (result.Status == SmtpConfigurationStatus.InvalidConfiguration)
         {
             if (Interlocked.Exchange(ref _loggedInvalidWarning, 1) == 0)

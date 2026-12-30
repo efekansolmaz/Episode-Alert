@@ -40,7 +40,14 @@ public sealed record EmailDiagnosticsSnapshot(
     EmailBreakerDiagnosticsSnapshot Breaker,
     EmailOutboxDiagnosticsCounts Outbox,
     int SuppressedUsersCount,
-    int UnsubscribedUsersCount);
+    int UnsubscribedUsersCount,
+    string Service = EmailConfigDiagnosticValues.Services.Api,
+    string Status = "NotConfigured",
+    string ConfigSource = EmailConfigDiagnosticValues.ConfigSources.None,
+    string EffectiveSecurityMode = EmailConfigDiagnosticValues.EffectiveSecurityModes.None,
+    string CredentialMode = EmailConfigDiagnosticValues.CredentialModes.None,
+    string ConfigFingerprint = "",
+    string? InvalidSettingKey = null);
 
 public sealed record EmailRequeueResult(
     int Inspected,
@@ -307,7 +314,8 @@ public sealed class EmailOperationalRecoveryService(
     IServiceScopeFactory scopeFactory,
     IEmailNotificationConfig emailConfig,
     ISmtpCircuitBreaker circuitBreaker,
-    TimeProvider clock)
+    TimeProvider clock,
+    IEmailConfigDiagnosticsProvider? diagnosticsProvider = null)
 {
     private const string OutboxIdempotencyUniqueIndex = "ix_notification_outbox_idempotency_key";
     private const string LeaseExpiryErrorText = "Exceeded maximum delivery attempts after worker lease expiry.";
@@ -364,6 +372,8 @@ public sealed class EmailOperationalRecoveryService(
         var suppressedUsers = await db.NotificationPreferences.AsNoTracking().CountAsync(p => p.EmailDeliverySuppressedAt != null, ct);
         var unsubscribedUsers = await db.NotificationPreferences.AsNoTracking().CountAsync(p => p.EmailUnsubscribedAt != null, ct);
 
+        var diag = diagnosticsProvider?.GetDiagnostics(EmailConfigDiagnosticValues.Services.Api);
+
         return new EmailDiagnosticsSnapshot(
             now,
             emailConfig.Enabled,
@@ -388,7 +398,14 @@ public sealed class EmailOperationalRecoveryService(
                 expiredLeases,
                 stalePending),
             suppressedUsers,
-            unsubscribedUsers);
+            unsubscribedUsers,
+            diag?.Service ?? EmailConfigDiagnosticValues.Services.Api,
+            diag?.Status ?? emailConfig.ConfigurationStatus.ToString(),
+            diag?.ConfigSource ?? EmailConfigDiagnosticValues.ConfigSources.None,
+            diag?.EffectiveSecurityMode ?? EmailConfigDiagnosticValues.EffectiveSecurityModes.None,
+            diag?.CredentialMode ?? EmailConfigDiagnosticValues.CredentialModes.None,
+            diag?.ConfigFingerprint ?? string.Empty,
+            diag?.InvalidSettingKey);
     }
 
     public async Task<EmailBreakerDiagnosticsSnapshot> ResetBreakerAsync(string reason, CancellationToken ct)

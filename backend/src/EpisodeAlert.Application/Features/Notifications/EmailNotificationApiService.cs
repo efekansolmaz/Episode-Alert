@@ -20,7 +20,8 @@ public sealed class EmailNotificationApiService(
     IEmailNotificationConfig emailConfig,
     IEmailDeliveryAvailabilityService availabilityService,
     IEmailVerificationSender verificationSender,
-    IEmailUnsubscribeTokenService unsubscribeTokens)
+    IEmailUnsubscribeTokenService unsubscribeTokens,
+    IEmailConfigDiagnosticsProvider? diagnosticsProvider = null)
 {
     private const string UserProfileLockScope = "user_profile";
     private const string NotificationPreferencesUniqueIndex = "ix_notification_preferences_user_id";
@@ -306,8 +307,10 @@ public sealed class EmailNotificationApiService(
          concurrency.Entries.All(e => e.Entity is NotificationPreferences)) ||
         db.IsUniqueConstraintViolation(ex, NotificationPreferencesUniqueIndex);
 
-    private EmailConfigDto BuildDto(EmailDeliveryAvailability availability, bool emailConfirmed, NotificationPreferences? prefs) =>
-        new(
+    private EmailConfigDto BuildDto(EmailDeliveryAvailability availability, bool emailConfirmed, NotificationPreferences? prefs)
+    {
+        var diagnostics = diagnosticsProvider?.GetDiagnostics(EmailConfigDiagnosticValues.Services.Api);
+        return new EmailConfigDto(
             availability.Enabled,
             availability.IsConfigured,
             availability.ConfigurationStatus,
@@ -320,5 +323,11 @@ public sealed class EmailNotificationApiService(
             prefs?.EmailDeliverySuppressedAt,
             prefs?.EmailDeliverySuppressionReason,
             prefs?.EmailFailureCount ?? 0,
-            prefs?.EmailLastDeliveredAt);
+            prefs?.EmailLastDeliveredAt,
+            diagnostics?.ConfigFingerprint,
+            diagnostics?.ConfigSource,
+            diagnostics?.EffectiveSecurityMode,
+            diagnostics?.CredentialMode,
+            diagnostics?.InvalidSettingKey);
+    }
 }

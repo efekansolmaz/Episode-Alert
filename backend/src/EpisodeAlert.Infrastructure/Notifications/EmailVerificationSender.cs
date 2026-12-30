@@ -30,11 +30,11 @@ public sealed class EmailVerificationDataProtectionTokenProvider<TUser>(
     public const string ProviderName = "EmailVerification";
 }
 
-public sealed class AppPublicUrlProvider(IOptions<AppOptions> appOptions) : IAppPublicUrlProvider
+public sealed class AppPublicUrlProvider(IOptionsMonitor<AppOptions> appOptions) : IAppPublicUrlProvider
 {
     public Uri GetPublicBaseUrl()
     {
-        var raw = appOptions.Value.PublicUrl?.Trim();
+        var raw = appOptions.CurrentValue.PublicUrl?.Trim();
         if (!string.IsNullOrWhiteSpace(raw) &&
             Uri.TryCreate(raw, UriKind.Absolute, out var parsed) &&
             parsed.Scheme is "http" or "https")

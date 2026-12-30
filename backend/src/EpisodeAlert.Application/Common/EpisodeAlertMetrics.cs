@@ -17,6 +17,7 @@ public sealed class EpisodeAlertMetrics : IDisposable
     public const string ReleaseEventsProcessedName = "episodealert.release_events.processed";
     public const string CalendarFeedRequestsName = "episodealert.calendar_feed.requests";
     public const string WorkerPollDurationMsName = "episodealert.worker.poll.duration_ms";
+    public const string EmailWorkerPollDurationMsName = "episodealert.email.worker.poll.duration_ms";
     public const string WorkerJobDurationMsName = "episodealert.worker.job.duration_ms";
     public const string EmailCircuitBreakerTransitionsName = "episodealert.email.circuit_breaker.transitions";
 
@@ -29,6 +30,7 @@ public sealed class EpisodeAlertMetrics : IDisposable
     private readonly Counter<long> _releaseEventsProcessed;
     private readonly Counter<long> _calendarFeedRequests;
     private readonly Histogram<double> _workerPollDurationMs;
+    private readonly Histogram<double> _emailWorkerPollDurationMs;
     private readonly Histogram<double> _workerJobDurationMs;
     private readonly Counter<long> _emailCircuitBreakerTransitions;
 
@@ -59,6 +61,10 @@ public sealed class EpisodeAlertMetrics : IDisposable
             WorkerPollDurationMsName,
             unit: "ms",
             description: "Duration of background worker outbox poll iterations.");
+        _emailWorkerPollDurationMs = _meter.CreateHistogram<double>(
+            EmailWorkerPollDurationMsName,
+            unit: "ms",
+            description: "Duration of email outbox worker poll iterations by bounded outcome.");
         _workerJobDurationMs = _meter.CreateHistogram<double>(
             WorkerJobDurationMsName,
             unit: "ms",
@@ -116,6 +122,14 @@ public sealed class EpisodeAlertMetrics : IDisposable
     public void RecordWorkerPoll(string outcome, double durationMs)
     {
         _workerPollDurationMs.Record(durationMs, new TagList
+        {
+            { "outcome", outcome },
+        });
+    }
+
+    public void RecordEmailWorkerPoll(string outcome, double durationMs)
+    {
+        _emailWorkerPollDurationMs.Record(durationMs, new TagList
         {
             { "outcome", outcome },
         });

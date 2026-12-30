@@ -14,9 +14,32 @@ using EpisodeAlert.Worker;
 using Hangfire;
 using Hangfire.Dashboard;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Serilog;
 using Serilog.Context;
+
+var workerCli = WorkerEmailConfigCheckRunner.TryParseCli(args);
+if (!workerCli.IsValid)
+{
+    await Console.Error.WriteLineAsync(workerCli.ErrorMessage);
+    if (!string.IsNullOrWhiteSpace(workerCli.Usage))
+    {
+        await Console.Error.WriteLineAsync(workerCli.Usage);
+    }
+
+    Environment.ExitCode = 2;
+    return;
+}
+
+if (workerCli.IsEmailConfigCheck)
+{
+    Environment.ExitCode = await WorkerEmailConfigCheckRunner.RunFromEnvironmentAsync(
+        contentRootPath: null,
+        Console.Out,
+        Console.Error);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,6 +53,7 @@ builder.Services.AddScoped<ICurrentUser, SystemCurrentUser>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 EmailNotificationStartupValidator.ValidateForStartup(builder.Configuration, builder.Environment);
+builder.Services.AddEmailConfigDiagnosticsMonitoring(EmailConfigDiagnosticValues.Services.Worker);
 builder.Services.AddScoped<WorkerJobs>();
 builder.Services.AddWorkerHealthChecks(builder.Configuration);
 
@@ -64,6 +88,142 @@ app.Run();
 
 namespace EpisodeAlert.Worker
 {
+    public sealed record WorkerCliParseResult(
+        bool IsValid,
+        bool IsEmailConfigCheck,
+        string? ErrorMessage,
+        string? Usage);
+
+    /// <summary>
+    /// Read-only Worker CLI entry point for <c>email-config-check</c>.
+    /// Emits sanitized JSON diagnostics without starting Hangfire, hosted services, DB connections, or SMTP I/O.
+    /// </summary>
+    public static class WorkerEmailConfigCheckRunner
+    {
+        public const string CommandName = "email-config-check";
+        private const string Usage = "Usage: email-config-check";
+
+        public static WorkerCliParseResult TryParseCli(string[] args)
+        {
+            if (args.Length == 0 || !string.Equals(args[0], CommandName, StringComparison.Ordinal))
+            {
+                return new WorkerCliParseResult(true, false, null, null);
+            }
+
+            if (args.Length > 1)
+            {
+                return new WorkerCliParseResult(
+                    false,
+                    true,
+                    $"Unexpected argument '{args[1]}' for {CommandName}.",
+                    Usage);
+            }
+
+            return new WorkerCliParseResult(true, true, null, null);
+        }
+
+        public static async Task<int> RunFromEnvironmentAsync(
+            string? contentRootPath,
+            TextWriter stdout,
+            TextWriter stderr)
+        {
+            try
+            {
+                var envName = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+                if (string.IsNullOrWhiteSpace(envName))
+                {
+                    envName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+                }
+
+                if (string.IsNullOrWhiteSpace(envName))
+                {
+                    envName = Environments.Production;
+                }
+
+                var root = contentRootPath;
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    root = Environment.GetEnvironmentVariable("ASPNETCORE_CONTENTROOT");
+                }
+
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    root = Environment.GetEnvironmentVariable("DOTNET_CONTENTROOT");
+                }
+
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    root = Directory.GetCurrentDirectory();
+                }
+
+                var cfgBuilder = new ConfigurationBuilder()
+                    .SetBasePath(root)
+                    .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+                    .AddJsonFile($"appsettings.{envName}.json", optional: true, reloadOnChange: false);
+
+                if (string.Equals(envName, Environments.Development, StringComparison.OrdinalIgnoreCase) &&
+                    System.Reflection.Assembly.GetEntryAssembly() is { } entryAssembly)
+                {
+                    cfgBuilder.AddUserSecrets(entryAssembly, optional: true, reloadOnChange: false);
+                }
+
+                cfgBuilder.AddEnvironmentVariables();
+                var configuration = cfgBuilder.Build();
+                var environment = new CliHostEnvironment(envName, root);
+                return await RunAsync(configuration, environment, stdout, stderr);
+            }
+            catch (Exception)
+            {
+                return await WriteFailureAsync(stderr);
+            }
+        }
+
+        public static async Task<int> RunAsync(
+            IConfiguration configuration,
+            IHostEnvironment environment,
+            TextWriter stdout,
+            TextWriter stderr)
+        {
+            try
+            {
+                var diagnostics = EmailConfigDiagnosticsEvaluator.EvaluateFromConfiguration(
+                    EmailConfigDiagnosticValues.Services.Worker,
+                    configuration,
+                    environment);
+                var json = EmailConfigDiagnosticsEvaluator.SerializeSanitizedJson(diagnostics);
+                await stdout.WriteLineAsync(json);
+                await stdout.FlushAsync();
+                return 0;
+            }
+            catch (Exception)
+            {
+                return await WriteFailureAsync(stderr);
+            }
+        }
+
+        private static async Task<int> WriteFailureAsync(TextWriter stderr)
+        {
+            try
+            {
+                await stderr.WriteLineAsync("Failed to generate sanitized email configuration diagnostics.");
+                await stderr.FlushAsync();
+            }
+            catch (Exception)
+            {
+            }
+
+            return 1;
+        }
+
+        private sealed class CliHostEnvironment(string environmentName, string contentRootPath) : IHostEnvironment
+        {
+            public string EnvironmentName { get; set; } = environmentName;
+            public string ApplicationName { get; set; } = "EpisodeAlert.Worker";
+            public string ContentRootPath { get; set; } = contentRootPath;
+            public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        }
+    }
+
     public sealed class JobScheduleOptions
     {
         public const string Section = "Jobs";
