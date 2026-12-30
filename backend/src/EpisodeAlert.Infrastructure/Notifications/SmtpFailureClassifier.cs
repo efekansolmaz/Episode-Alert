@@ -8,6 +8,14 @@ using SmtpSendResult = EpisodeAlert.Application.Features.Notifications.SmtpSendR
 
 namespace EpisodeAlert.Infrastructure.Notifications;
 
+internal enum SmtpOperationStage
+{
+    Unknown = 0,
+    Connect = 1,
+    Authenticate = 2,
+    Send = 3,
+}
+
 /// <summary>
 /// Pure, deterministic classifier mapping SMTP/TLS/network exceptions to structured outcomes.
 /// Never copies raw SMTP response banners, hostnames, credentials, or recipient addresses into output strings.
@@ -68,7 +76,11 @@ internal static partial class SmtpFailureClassifier
         "user not local",
     ];
 
-    public static SmtpSendResult ClassifyException(Exception ex, bool callerCancelled)
+    public static SmtpSendResult ClassifyException(
+        Exception ex,
+        bool callerCancelled,
+        SmtpOperationStage stage = SmtpOperationStage.Unknown,
+        SecureSocketOptions secureSocketOptions = SecureSocketOptions.None)
     {
         if (callerCancelled && ex is OperationCanceledException)
         {
@@ -96,6 +108,17 @@ internal static partial class SmtpFailureClassifier
                 SmtpFailureKind.OperationalTlsFailure,
                 "smtp_tls_failed",
                 "smtp_tls_failed");
+        }
+
+        if (ex is NotSupportedException &&
+            stage == SmtpOperationStage.Connect &&
+            secureSocketOptions == SecureSocketOptions.StartTls)
+        {
+            return new SmtpSendResult(
+                false,
+                SmtpFailureKind.OperationalTlsFailure,
+                "smtp_tls_not_supported",
+                "smtp_tls_not_supported");
         }
 
         if (ex is SmtpCommandException cmdEx)

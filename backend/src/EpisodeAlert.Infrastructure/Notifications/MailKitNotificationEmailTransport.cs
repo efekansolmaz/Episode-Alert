@@ -145,14 +145,18 @@ public sealed class MailKitNotificationEmailTransport : INotificationEmailTransp
         await using var client = _clientFactory.Create();
         client.Timeout = opTimeoutMs;
 
+        var stage = SmtpOperationStage.Unknown;
         try
         {
+            stage = SmtpOperationStage.Connect;
             await client.ConnectAsync(smtp.Host!.Trim(), smtp.Port, secureSocketOptions, linkedCts.Token);
             if (shouldAuthenticate)
             {
+                stage = SmtpOperationStage.Authenticate;
                 await client.AuthenticateAsync(smtp.User!.Trim(), effectivePassword!, linkedCts.Token);
             }
 
+            stage = SmtpOperationStage.Send;
             await client.SendAsync(mime, linkedCts.Token);
             return SmtpSendResult.Ok;
         }
@@ -162,7 +166,11 @@ public sealed class MailKitNotificationEmailTransport : INotificationEmailTransp
         }
         catch (Exception ex)
         {
-            var result = SmtpFailureClassifier.ClassifyException(ex, callerCancelled: ct.IsCancellationRequested);
+            var result = SmtpFailureClassifier.ClassifyException(
+                ex,
+                callerCancelled: ct.IsCancellationRequested,
+                stage,
+                secureSocketOptions);
             _logger.LogWarning(
                 "Notification email SMTP send failed (kind={FailureKind}, code={ErrorCode}).",
                 result.FailureKind,
