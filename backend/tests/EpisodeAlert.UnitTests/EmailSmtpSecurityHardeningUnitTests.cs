@@ -326,14 +326,14 @@ public sealed class EmailSmtpSecurityHardeningUnitTests : IDisposable
         opts3.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.InvalidConfiguration, "Notifications:Email:Smtp:PasswordFile"));
 
-        // 4. Dedicated explicit empty PasswordFile MUST NOT fall back to legacy Password.
+        // 4. Dedicated whitespace-only PasswordFile MUST NOT fall back to legacy Password.
         var opts4 = BindOptions(new()
         {
             ["Smtp:Host"] = "smtp.legacy.test",
             ["Smtp:From"] = "Legacy <no-reply@episodealert.app>",
             ["Smtp:User"] = "legacy-user",
             ["Smtp:Password"] = "legacy-inline-secret",
-            ["Notifications:Email:Smtp:PasswordFile"] = "",
+            ["Notifications:Email:Smtp:PasswordFile"] = "   ",
         });
         opts4.ValidateConfiguration(isProduction: true)
             .Should().Be(new SmtpConfigurationValidationResult(SmtpConfigurationStatus.InvalidConfiguration, "Notifications:Email:Smtp:PasswordFile"));

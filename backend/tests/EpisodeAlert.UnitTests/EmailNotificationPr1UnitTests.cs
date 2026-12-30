@@ -588,15 +588,15 @@ public sealed class EmailNotificationPr1UnitTests
 
         var cases = new (string Key, string? BadValue, string ExpectedInvalidKey)[]
         {
-            ("Notifications:Email:Smtp:Host", "", "Notifications:Email:Smtp:Host"),
+            ("Notifications:Email:Smtp:Host", "   ", "Notifications:Email:Smtp:Host"),
             ("Notifications:Email:Smtp:Host", "bad host!", "Notifications:Email:Smtp:Host"),
             ("Notifications:Email:Smtp:Port", "0", "Notifications:Email:Smtp:Port"),
             ("Notifications:Email:Smtp:Port", "not-a-port", "Notifications:Email:Smtp:Port"),
-            ("Notifications:Email:Smtp:From", "", "Notifications:Email:Smtp:From"),
+            ("Notifications:Email:Smtp:From", "   ", "Notifications:Email:Smtp:From"),
             ("Notifications:Email:Smtp:From", "invalid-address", "Notifications:Email:Smtp:From"),
             ("Notifications:Email:Smtp:EnableSsl", "maybe", "Notifications:Email:Smtp:EnableSsl"),
             ("Notifications:Email:Smtp:UseAuthentication", "maybe", "Notifications:Email:Smtp:UseAuthentication"),
-            ("Notifications:Email:Smtp:SecurityMode", "", "Notifications:Email:Smtp:SecurityMode"),
+            ("Notifications:Email:Smtp:SecurityMode", "   ", "Notifications:Email:Smtp:SecurityMode"),
             ("Notifications:Email:Smtp:SecurityMode", "None", "Notifications:Email:Smtp:SecurityMode"),
         };
 
@@ -613,8 +613,8 @@ public sealed class EmailNotificationPr1UnitTests
                     because: $"{key}={badValue} must remain invalid and never fall back to legacy Smtp");
         }
 
-        // Clearing dedicated User while inheriting legacy Password fails auth symmetry (no silent fallback).
-        var clearedUser = new Dictionary<string, string?>(baseLegacy) { ["Notifications:Email:Smtp:User"] = "" };
+        // Clearing dedicated User with whitespace while inheriting legacy Password fails auth symmetry (no silent fallback).
+        var clearedUser = new Dictionary<string, string?>(baseLegacy) { ["Notifications:Email:Smtp:User"] = "   " };
         var clearedUserOpts = new NotificationSmtpOptions();
         NotificationSmtpOptions.BindFromConfiguration(BuildConfig(clearedUser), clearedUserOpts);
         clearedUserOpts.ValidateConfiguration(isProduction: true)

@@ -197,12 +197,17 @@ public sealed class NotificationSmtpOptions
         var legacyPassword = legacy.GetSection("Password").Value;
         var legacyPasswordFile = legacy.GetSection("PasswordFile").Value;
 
-        if (dedicatedPassword is not null || dedicatedPasswordFile is not null)
+        var hasDedicatedCredential = (dedicatedPassword is not null && dedicatedPassword.Length > 0)
+            || (dedicatedPasswordFile is not null && dedicatedPasswordFile.Length > 0);
+        var hasLegacyCredential = (legacyPassword is not null && legacyPassword.Length > 0)
+            || (legacyPasswordFile is not null && legacyPasswordFile.Length > 0);
+
+        if (hasDedicatedCredential)
         {
             target.HasDedicatedSettings = true;
             BindCredentialPair(dedicatedPassword, dedicatedPasswordFile, DedicatedSection, isDedicated: true, target);
         }
-        else if (legacyPassword is not null || legacyPasswordFile is not null)
+        else if (hasLegacyCredential)
         {
             BindCredentialPair(legacyPassword, legacyPasswordFile, LegacySection, isDedicated: false, target);
         }
@@ -308,16 +313,15 @@ public sealed class NotificationSmtpOptions
 
         if (passwordFileExplicitEmpty)
         {
-            if (isDedicated)
+            if (isDedicated && (rawPassword is null || rawPassword.Length == 0))
             {
                 target.PasswordFile = rawPasswordFile;
                 target.RecordRawInvalid($"{sectionName}:PasswordFile");
+                return;
             }
-
-            return;
         }
 
-        if (rawPassword is not null)
+        if (rawPassword is not null && rawPassword.Length > 0)
         {
             target.Password = rawPassword;
         }
@@ -558,7 +562,7 @@ public sealed class NotificationSmtpOptions
         out string fullKey)
     {
         var dedicatedValue = dedicated.GetSection(key).Value;
-        if (dedicatedValue is not null)
+        if (dedicatedValue is not null && dedicatedValue.Length > 0)
         {
             target.HasDedicatedSettings = true;
             target._keySources[key] = DedicatedSection;
@@ -568,7 +572,7 @@ public sealed class NotificationSmtpOptions
         }
 
         var legacyValue = legacy.GetSection(key).Value;
-        if (legacyValue is not null)
+        if (legacyValue is not null && legacyValue.Length > 0)
         {
             target._keySources[key] = LegacySection;
             value = legacyValue;

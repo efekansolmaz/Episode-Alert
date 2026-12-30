@@ -185,23 +185,93 @@ Structured logs (Serilog) are written to stdout with `X-Correlation-Id` propagat
 
 ## Notification Email SMTP Configuration & Operational Runbook
 
-### Configuration overlay
+### API / Worker Configuration Parity
 
-Notification emails resolve `Notifications:Email:Smtp:*` as a strict per-key overlay over legacy `Smtp:*` (explicitly configured dedicated values override legacy keys; invalid dedicated values never silently fall back). Password-reset emails continue to read only legacy `Smtp:*`.
+Both `docker-compose.yml` and `docker-compose.prod.yml` define a single shared `x-email-env` YAML anchor (`&shared-email-env`) merged into both `api` and `worker`. This ensures `api` (verification emails, test sends, readiness diagnostics) and `worker` (outbox delivery, unsubscribe/CTA link generation via `App__PublicUrl`) receive identical effective settings with no configuration drift.
 
-Key settings:
-* `Notifications__Email__Enabled` (default `true`; user opt-in remains disabled by default)
-* `Notifications__Email__RequireVerifiedEmail` (default `true` in Production, `false` outside Production)
-* `Notifications__Email__UnsubscribeTokenLifetimeDays` (default `30`, clamped `7..90`)
-* `Notifications__Email__EmailVerificationTokenLifetimeHours` (default `24`, clamped `1..72`)
-* `Notifications__Email__MaxUnavailableDeferralHours` (default `24`, clamped `1..72`)
-* `Notifications__Email__Smtp__Host`, `Port`, `User`, `Password`, `From`, `EnableSsl`, `UseAuthentication`, `SecurityMode` (`Auto`, `StartTls`, `SslOnConnect`, `None`). In Production, authenticated SMTP with `SecurityMode=None` is rejected structurally.
+Notification emails resolve `Notifications:Email:Smtp:*` as a strict per-key overlay over legacy `Smtp:*` (explicitly configured dedicated values override legacy keys; invalid or whitespace-only dedicated values never silently fall back). Unset optional Compose `${VAR:-}` empty strings are treated as unset. Password-reset emails continue to read only legacy `Smtp:*`.
 
-**Docker Compose prerequisite:** When enabling real notification email delivery in Docker Compose, both `api` (verification emails and readiness) and `worker` (outbox delivery) must receive the `Smtp__*` / `Notifications__Email__*` environment variables.
+### Environment Variable Reference
 
-### Local development with SMTP capture (no external credentials)
+| Env Variable | App Setting | Default (dev / prod) | Notes |
+|---|---|---|---|
+| `NOTIFICATIONS_EMAIL_ENABLED` | `Notifications__Email__Enabled` | `true` / `true` | User opt-in remains disabled by default |
+| `NOTIFICATIONS_EMAIL_REQUIRE_VERIFIED_EMAIL` | `Notifications__Email__RequireVerifiedEmail` | unset (`false`) / `true` | Rejects unverified email opt-in when `true` |
+| `NOTIFICATIONS_EMAIL_REQUIRE_CONFIGURED_IN_PRODUCTION` | `Notifications__Email__RequireConfiguredInProduction` | `false` / `false` | When `true`, Production fails fast if SMTP is `NotConfigured` |
+| `NOTIFICATIONS_EMAIL_MAX_UNAVAILABLE_DEFERRAL_HOURS` | `Notifications__Email__MaxUnavailableDeferralHours` | `24` | Clamped `1..72` |
+| `NOTIFICATIONS_EMAIL_VERIFICATION_TOKEN_LIFETIME_HOURS` | `Notifications__Email__EmailVerificationTokenLifetimeHours` | `24` | Clamped `1..72` |
+| `NOTIFICATIONS_EMAIL_UNSUBSCRIBE_TOKEN_LIFETIME_DAYS` | `Notifications__Email__UnsubscribeTokenLifetimeDays` | `30` | Clamped `7..90` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_PASSWORD_FILE`, `SMTP_FROM`, `SMTP_ENABLE_SSL`, `SMTP_USE_AUTHENTICATION`, `SMTP_SECURITY_MODE` | `Smtp__*` | empty / `587` / `true` | Legacy fallback shared with password reset |
+| `NOTIFICATIONS_EMAIL_SMTP_HOST`, `PORT`, `USER`, `PASSWORD`, `PASSWORD_FILE`, `FROM`, `ENABLE_SSL`, `USE_AUTHENTICATION`, `SECURITY_MODE` | `Notifications__Email__Smtp__*` | empty | Dedicated notification-email overlay |
 
-Run a local SMTP capture tool such as Mailpit (e.g., SMTP on `127.0.0.1:1025`, UI on `127.0.0.1:8025`) and configure `Notifications__Email__Smtp__Host=localhost`, `Notifications__Email__Smtp__Port=1025`, `Notifications__Email__Smtp__SecurityMode=None`, `Notifications__Email__Smtp__UseAuthentication=false`, and `Notifications__Email__Smtp__From=EpisodeAlert <no-reply@episodealert.local>`.
+### Production TLS & Fail-Safe Requirements (Inherited from PR A)
+
+* **Strict TLS modes:** In Production, only `StartTls` (e.g., port `587`) and `SslOnConnect` (e.g., port `465`) are permitted. `None`, `Auto`, and `EnableSsl=false` are rejected. When `SecurityMode` is omitted with `EnableSsl=true`, port `465` resolves to `SslOnConnect` and other ports resolve to `StartTls`.
+* **Certificate validation:** MailKit/OS X.509 certificate validation is never disabled.
+* **Sender domains:** Production rejects placeholder/reserved sender domains (`example.com`, `example.org`, `example.net`, `.example`, `.invalid`, `localhost`/`.localhost`, `.local`). `docker-compose.prod.yml` sets no placeholder `SMTP_FROM` default; supply a real verified sender address when enabling SMTP.
+* **Startup behavior:** In Production, both `api` and `worker` fail fast on `Misconfigured` SMTP (and on `NotConfigured` when `NOTIFICATIONS_EMAIL_REQUIRE_CONFIGURED_IN_PRODUCTION=true`). Completely unconfigured SMTP remains allowed by default so the app boots safely before SMTP is provisioned.
+
+### Docker Secret Files (`PasswordFile`)
+
+To keep SMTP passwords out of environment variables, explicitly layer the opt-in `docker-compose.secrets.yml` overlay alongside either `docker-compose.yml` or `docker-compose.prod.yml`. Neither base Compose file mounts or creates any host secret file automatically.
+
+| Env Variable | App Setting | Container Mount Path | Purpose |
+|---|---|---|---|
+| `SMTP_PASSWORD_FILE` | `Smtp__PasswordFile` | `/run/secrets/smtp_password` | Legacy SMTP password file used as notification-email fallback when dedicated credentials are unset. *(Password-reset `EmailSender.cs` remains untouched and reads `Smtp__Password` only.)* |
+| `NOTIFICATIONS_EMAIL_SMTP_PASSWORD_FILE` | `Notifications__Email__Smtp__PasswordFile` | `/run/secrets/notifications_email_smtp_password` | Dedicated notification-email password file; takes strict precedence over both legacy `Smtp__Password` and `Smtp__PasswordFile`. |
+
+1. Create host secret files outside Git (for example in `./secrets/` for local development or `/srv/episodealert/secrets/` in production — `./secrets/` is git-ignored; no host files are created automatically):
+   * Single-line UTF-8 secret (optional trailing newline; max 16 KiB; regular file only — FIFOs, sockets, devices, and directories are rejected).
+   * Ensure container UID `1654` has read permission (e.g., `chmod 600` owned by UID `1654`, or `chown root:1654 && chmod 640`).
+   * Docker mounts both secret files read-only (`mode: 0440`) into **both** `api` and `worker`. Note that when using `docker-compose.secrets.yml` as-is, both host paths referenced by `SMTP_PASSWORD_SECRET_HOST_PATH` and `NOTIFICATIONS_EMAIL_SMTP_PASSWORD_SECRET_HOST_PATH` must exist on disk (or pass a single-secret override if only one file is used).
+   * On non-Swarm Docker Compose, verify host file permissions directly because `mode: 0440` is not uniformly enforced across all host filesystems.
+2. Set `SMTP_PASSWORD_SECRET_HOST_PATH` and/or `NOTIFICATIONS_EMAIL_SMTP_PASSWORD_SECRET_HOST_PATH` to the host file paths.
+3. Point the corresponding `*_PASSWORD_FILE` variable to the exact container mount path and leave the matching inline `*_PASSWORD` variable empty (never set both simultaneously):
+   ```dotenv
+   NOTIFICATIONS_EMAIL_SMTP_HOST=smtp.your-provider.tld
+   NOTIFICATIONS_EMAIL_SMTP_PORT=587
+   NOTIFICATIONS_EMAIL_SMTP_SECURITY_MODE=StartTls
+   NOTIFICATIONS_EMAIL_SMTP_USER=replace-with-smtp-username
+   NOTIFICATIONS_EMAIL_SMTP_PASSWORD=
+   NOTIFICATIONS_EMAIL_SMTP_PASSWORD_FILE=/run/secrets/notifications_email_smtp_password
+   NOTIFICATIONS_EMAIL_SMTP_FROM=EpisodeAlert <no-reply@your-domain.tld>
+   NOTIFICATIONS_EMAIL_SMTP_PASSWORD_SECRET_HOST_PATH=/srv/episodealert/secrets/notifications_email_smtp_password
+   ```
+4. Launch with the secrets overlay:
+   * **Development (local testing):**
+     ```bash
+     docker compose -f docker-compose.yml -f docker-compose.secrets.yml up -d
+     ```
+   * **Production (VPS):**
+     ```bash
+     docker compose -f docker-compose.prod.yml -f docker-compose.secrets.yml --env-file .env.prod up -d
+     ```
+
+Missing, empty, unreadable, non-regular, or conflicting (`Password` + `PasswordFile`) secret files fail safely with only the configuration key name reported (never secret contents, file paths, usernames, or hostnames).
+
+### Local Development with Optional Mailpit Profile
+
+`docker-compose.yml` includes an opt-in `mailpit` service behind `profiles: ["mailpit"]` (`docker-compose.prod.yml` never includes Mailpit).
+
+* **Disabled by default:** Standard `docker compose up` does **not** start Mailpit and does **not** redirect any existing SMTP configuration.
+* **Loopback-only exposure:** Host ports bind exclusively to `127.0.0.1:1025` (SMTP) and `127.0.0.1:8025` (Web UI) with no public network exposure.
+* **Security boundary:** Mailpit is strictly for local development and testing (`MP_SMTP_AUTH_ACCEPT_ANY=1`, `MP_SMTP_AUTH_ALLOW_INSECURE=1`). **Never use Mailpit in Production.**
+
+To capture emails locally without external credentials:
+
+1. Start Compose with the `mailpit` profile:
+   ```bash
+   docker compose --profile mailpit up -d
+   ```
+2. Explicitly opt in via your local `.env` (using the Docker service hostname `mailpit` inside containers):
+   ```dotenv
+   NOTIFICATIONS_EMAIL_SMTP_HOST=mailpit
+   NOTIFICATIONS_EMAIL_SMTP_PORT=1025
+   NOTIFICATIONS_EMAIL_SMTP_SECURITY_MODE=None
+   NOTIFICATIONS_EMAIL_SMTP_USE_AUTHENTICATION=false
+   NOTIFICATIONS_EMAIL_SMTP_FROM=EpisodeAlert <no-reply@episodealert.local>
+   ```
+3. Inspect captured messages at http://127.0.0.1:8025.
 
 ### Operator recovery CLI (run inside API container or host with DB access)
 
