@@ -16,7 +16,7 @@ test("email notification settings, reminder rules, and token action flows work s
   await page.goto("/settings#email-notifications");
   const emailSection = page.locator("#email-notifications");
   await expect(emailSection).toBeVisible();
-  await expect(emailSection.getByText(/not configured|yapılandırılmadı/i)).toBeVisible();
+  await expect(emailSection.getByText(/^(not configured|yapılandırılmadı)$/i)).toBeVisible();
   await expect(emailSection.getByText(/preserved safely|güvenle korunuyor/i)).toBeVisible();
   await expect(
     emailSection.getByRole("button", { name: /send test email|test e-postası gönder/i }),
