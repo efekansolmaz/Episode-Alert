@@ -15,15 +15,21 @@ The implementation also treats scheduled notifications as persistent database st
 - Search and import TV/anime metadata from TVmaze, TMDB, and AniList.
 - Normalize provider identifiers and preserve source observations and provider provenance.
 - Track one or more countries, with a primary region for calendar and release resolution.
-- Follow shows, maintain tracking status/favorites, and mark episodes or seasons watched.
-- Provide Month, Week, Agenda, Today, Upcoming, and Missed release views.
+- Follow shows, maintain tracking status/favorites, mute notifications per show, and mark episodes, seasons, or up-to-episode progress watched with automatic tracking status transitions.
+- Manage smart watchlist filters (URL-persisted filters, unwatched-only discovery, and quick-watch actions).
+- Discover regional streaming platforms (`GET /api/platforms/discover`) and filter Discover by region, platform, and monetization availability.
+- Save a personal global list of up to 30 streaming services (**My Streaming Services**) in Settings and filter across Discover, My Shows, Calendar, and Show Detail.
+- Surface show-level and personalized recommendations.
+- Provide Month, Week, Agenda, Today, Upcoming, and Missed release views with URL filter state and watched indicators.
 - Display separate regional streaming-platform availability.
 - Build arbitrary pre-release reminder rules from 1 minute to 30 days.
 - Support quiet hours, DST-aware local reminder planning, and aired-confirmation notifications.
 - Store and paginate notification history, including read/unread state.
 - Register Web Push subscriptions and deliver VAPID push notifications.
-- Generate personal iCalendar subscription feeds and JSON/CSV account exports.
-- Import account backup data with preview, limits, and idempotent merge semantics.
+- Deliver email notifications with verification, RFC 8058 one-click unsubscribe, resubscribe, bounce suppression recovery, shared PostgreSQL SMTP circuit breaker, and configuration drift diagnostics.
+- Manage account lifecycle including active session viewing/revocation, logout-all, and account deletion.
+- Generate personal iCalendar (`.ics`) subscription feeds and JSON/CSV account exports.
+- Import account backup data (JSON) with preview, limits, and idempotent non-destructive merge semantics.
 - Offer English and Turkish localization and a dark/light/system theme.
 - Precache the PWA application shell and handle push notification clicks.
 - Seed clearly marked demo data in local development.
@@ -61,6 +67,7 @@ flowchart LR
   Providers --> TMDB["TMDB"]
   Providers --> AniList["AniList"]
   Worker --> Push["VAPID push services"]
+  Worker --> SMTP["SMTP / Email delivery"]
   Push --> Browser
 ```
 
@@ -133,20 +140,24 @@ Provider ports map TVmaze, TMDB, and AniList responses into normalized provider 
 
 ### Notification worker
 
-The worker uses Hangfire recurring jobs and a hosted polling loop. Default jobs include:
+The worker uses Hangfire recurring jobs and two continuous hosted polling loops (`WorkerCoordinatorService` and `EmailOutboxWorkerService`). Default Hangfire recurring jobs include:
 
 | Job | Default schedule | Responsibility |
 |---|---|---|
-| Schedule sync | Every 6 hours | Sync upcoming provider schedules |
-| Followed show sync | Every 3 hours | Refresh stale followed-show metadata |
-| Availability sync | Daily at 03:00 UTC | Refresh watch-provider availability |
-| Release verification | Every 15 minutes | Confirm, delay, or de-verify releases |
-| Reminder scheduler | Every 5 minutes | Reconcile reminder records |
-| Due notifications | Every minute | Move due reminders to the outbox |
-| Outbox dispatch | 5-second hosted poll | Deliver in-app/Web Push messages |
-| Cleanup | Daily at 04:00 UTC | Remove expired/stale records |
+| `schedule-sync` | Every 6 hours | Sync upcoming provider schedules (default next 3 days via `Jobs:ScheduleSyncDays`) |
+| `followed-shows-sync` | Every 3 hours | Refresh stale followed-show metadata |
+| `availability-sync` | Daily at 03:00 UTC | Refresh watch-provider availability |
+| `release-verification` | Every 15 minutes | Confirm, delay, or de-verify releases |
+| `reminder-scheduler` | Every 5 minutes | Reconcile reminder records |
+| `due-notifications` | Every minute | Fan out pending `release_events`, move due reminders to the outbox, and dispatch outbox rows |
+| `cleanup` | Daily at 04:00 UTC | Remove expired/stale records |
 
-The outbox is claimed with PostgreSQL `FOR UPDATE SKIP LOCKED`. Externally delivered Web Push is at-least-once from a database/retry perspective; an accepted-but-unconfirmed provider request can leave an irreducible duplicate window.
+Continuous hosted services:
+
+- `WorkerCoordinatorService` (default 5-second poll): drains pending `release_events`, enqueues due notifications, and dispatches in-app/Web Push outbox messages.
+- `EmailOutboxWorkerService` (default 5-second poll): delivers email outbox messages through MailKit using a shared PostgreSQL SMTP circuit breaker (`smtp_circuit_breaker_states`).
+
+The outbox is claimed with PostgreSQL `FOR UPDATE SKIP LOCKED`. Externally delivered Web Push and SMTP email are at-least-once from a database/retry perspective; an accepted-but-unconfirmed provider request can leave an irreducible duplicate window.
 
 ### Health and observability
 
@@ -169,8 +180,8 @@ Main pages:
 - Calendar
 - Notifications
 - Statistics
-- Settings/account
-- Login/register/password recovery
+- Settings/account (including My Streaming Services, email notification lifecycle, sessions, exports/import)
+- Login/register/password recovery/email verification/unsubscribe
 
 The shared API client keeps JWT access tokens in memory and attempts a single-flight refresh using the `HttpOnly` refresh cookie after a 401. Authentication-scoped TanStack Query caches are removed after logout/dead-session cleanup.
 
@@ -189,11 +200,14 @@ erDiagram
   users ||--o{ user_shows : tracks
   users ||--o{ user_episode_progress : watches
   users ||--o{ refresh_tokens : owns
+  users ||--o| user_calendar_feeds : subscribes
+  users ||--o{ user_streaming_services : saves
   shows ||--o{ show_external_ids : identified_by
   shows ||--o{ seasons : has
   seasons ||--o{ episodes : contains
   episodes ||--o{ episode_releases : releases
   episodes ||--o{ episode_source_observations : observed_by
+  episode_releases ||--o{ release_events : emits
   shows ||--o{ platform_availability : available_on
   users ||--o{ reminder_rules : configures
   users ||--o{ scheduled_notifications : receives
@@ -204,14 +218,14 @@ erDiagram
 Important database behavior includes:
 
 - unique external-provider identifiers and user normalized emails;
-- unique user/show and user/episode watch progress rows;
+- unique user/show, user/episode watch progress, and user/platform-key streaming service rows;
 - PostgreSQL trigram search support;
-- unique reminder/outbox/idempotency keys;
+- unique reminder/outbox/release-event idempotency keys;
 - notification indexes for status/due-time dispatch and unread history;
-- JSONB outbox payloads and Hangfire tables;
+- JSONB outbox payloads, `smtp_circuit_breaker_states`, `data_protection_keys`, and Hangfire tables;
 - EF Core migrations plus ASP.NET Core Identity tables.
 
-The verified migration set currently contains seven EF Core migration implementations (`InitialCreate` plus six follow-up migrations) and `AppDbContextModelSnapshot.cs`. See [docs/DATABASE.md](docs/DATABASE.md) for the detailed schema.
+The verified migration set currently contains **12** EF Core migration implementations (`InitialCreate` plus 11 follow-up migrations) and `AppDbContextModelSnapshot.cs`. See [docs/DATABASE.md](docs/DATABASE.md) for the detailed schema.
 
 ## API Documentation and Important Endpoints
 
@@ -219,16 +233,16 @@ The REST API is rooted at `/api`. Swagger/OpenAPI is enabled outside Production.
 
 | Area | Important endpoints |
 |---|---|
-| Auth | `POST /api/auth/register`, `login`, `refresh`, `logout`, `forgot-password`, `reset-password`, `change-password` |
+| Auth | `POST /api/auth/register`, `login`, `refresh`, `logout`, `forgot-password`, `reset-password`, `verify-email`, `change-password` |
 | Sessions | `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{familyId}`, `POST /api/auth/logout-all` |
-| User/profile | `GET/PUT/DELETE /api/users/me`, preferences, regions, statistics |
+| User/profile | `GET/PUT/DELETE /api/users/me`, `PUT /api/users/me/preferences`, `GET/PUT /api/users/me/regions`, `GET /api/users/me/stats`, `GET/PUT /api/users/me/streaming-services`, `GET /api/users/me/recommendations` |
 | Data portability | `GET /api/users/me/export`, `POST /api/users/me/import` |
 | Discovery | `GET /api/shows/search`, `popular`, `genres`, `POST /api/shows/import` |
-| Show detail | `GET /api/shows/{id}`, seasons, episodes, releases, availability |
-| Watchlist/progress | `POST/DELETE /api/shows/{id}/follow`, season/episode progress endpoints |
-| Calendar | `GET /api/calendar`, today/upcoming/missed, personal iCalendar feed |
-| Notifications | preferences, rules, devices, push config/test, upcoming/history/unread endpoints |
-| Platforms | `GET /api/platforms`, regional availability |
+| Show detail | `GET /api/shows/{id}`, `seasons`, `episodes`, `releases`, `availability`, `recommendations` |
+| Watchlist/progress | `GET /api/users/me/shows`, `POST/DELETE /api/shows/{id}/follow`, `PUT /api/episodes/{id}/progress`, season progress endpoints, `PUT /api/shows/{id}/progress/up-to` |
+| Calendar | `GET /api/calendar`, `today`, `upcoming`, `missed`, personal iCalendar feed (`GET/DELETE /api/calendar/feed`, `POST /api/calendar/feed/rotate`, `GET /api/calendar/feed/{token}.ics`) |
+| Notifications | preferences, rules, devices, push config/test, upcoming/history/unread endpoints, email endpoints (`email/config`, `email/test`, `email/verification/send`, `email/unsubscribe`, `email/unsubscribe/one-click`, `email/resubscribe`, `email/suppression/clear`) |
+| Platforms | `GET /api/platforms`, `GET /api/platforms/discover`, `GET /api/platforms/availability` |
 
 Common conventions:
 
@@ -239,7 +253,7 @@ Common conventions:
 - 1-based pagination with a documented maximum;
 - global and endpoint-specific fixed-window rate limiting.
 
-See [docs/API.md](docs/API.md) for the endpoint and DTO reference.
+See [docs/API.md](docs/API.md) for the endpoint and DTO reference, and [docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md) for current shipped milestones and future priorities.
 
 ## Authentication and Security
 
@@ -263,34 +277,22 @@ Security guarantees should be interpreted against local test coverage; no extern
 
 ## Testing and Quality Assurance
 
+Test counts evolve with every PR and are not pinned statically in this README. Run the suites below (or inspect CI) for current pass totals.
+
 ### Backend
 
-Verified from a Cycle 9 local Release run (`main` `3109f435`):
-
-| Project | Passing tests |
-|---|---|
-| Architecture | 6 |
-| Unit | 187 |
-| Integration (PostgreSQL 17) | 132 |
-| **Backend total** | **325** |
-
-Integration tests use PostgreSQL 17 through Testcontainers or the E2E fixture stack where the test environment requires it.
+- `EpisodeAlert.ArchitectureTests` — NetArchTest layer-boundary enforcement.
+- `EpisodeAlert.UnitTests` — domain and application unit coverage (including notification policy, provider reliability, email transport/security, and streaming services).
+- `EpisodeAlert.IntegrationTests` — PostgreSQL 17 integration tests via Testcontainers (or the E2E fixture stack where required), covering auth/sessions, concurrency, migrations, streaming services, recommendations, smart watchlist, and email delivery.
 
 ### Frontend (Vitest)
 
-Verified from a Cycle 9 local Vitest run (`main` `3109f435`):
-
-| Package | Passing tests |
-|---|---|
-| `@episodealert/api-client` | 15 |
-| `@episodealert/web` | 103 |
-| **Frontend Vitest total** | **118** |
-
-The frontend Vitest suites use Vitest, React Testing Library, jsdom, and MSW.
+- `@episodealert/api-client` — typed client, auth refresh, query serialization, and error-handling tests.
+- `@episodealert/web` — component and flow tests using Vitest, React Testing Library, jsdom, and MSW.
 
 ### End-to-End (Playwright)
 
-Verified separately from unit/integration totals against the isolated PostgreSQL 17 Docker Compose E2E stack: **5/5** Playwright specifications passing, covering critical user journeys, M3.1–M3.3 workflows, proxy request-size limits, and computed-style WCAG 2.2 AA contrast / PWA checks.
+**10** Playwright spec files live under `apps/web/tests/e2e/` and run against the isolated PostgreSQL 17 Docker Compose E2E stack (`docker-compose.e2e.yml`), covering critical user journeys, M3.1–M3.3 and M5.2 workflows, `PROD-014`–`PROD-019` flows, email notification UI flows, mobile responsiveness, computed-style WCAG 2.2 AA contrast checks, and PWA assets.
 
 ### CI
 
@@ -351,7 +353,9 @@ No live VPS or production deployment is assumed in this workspace.
 | `TMDB_API_READ_ACCESS_TOKEN` / `TMDB__ApiReadAccessToken` | No | TMDB metadata and availability |
 | `WEBPUSH_PUBLIC_KEY`, `WEBPUSH_PRIVATE_KEY` | No | VAPID push keys |
 | `WEBPUSH_SUBJECT` / `WebPush__Subject` | No | VAPID subject |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | No | Password-reset email delivery |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` (or `SMTP_PASSWORD_FILE`), `SMTP_FROM`, `SMTP_ENABLE_SSL`, `SMTP_USE_AUTHENTICATION`, `SMTP_SECURITY_MODE` | No | Password-reset email delivery and legacy fallback for notification email when dedicated settings are unset |
+| `NOTIFICATIONS_EMAIL_*` / `Notifications__Email__*` | No | Dedicated notification email channel settings (strict per-key overlay over legacy `Smtp__*`), including `ENABLED`, `REQUIRE_VERIFIED_EMAIL`, `SMTP_*` (with `SMTP_PASSWORD_FILE` support), and token/deferral options |
+| `SMTP_PASSWORD_SECRET_HOST_PATH`, `NOTIFICATIONS_EMAIL_SMTP_PASSWORD_SECRET_HOST_PATH` | No | Optional Docker secrets file paths used with `docker-compose.secrets.yml` |
 | `SEED_DEV_DATA` / `Seed__DevData` | No | Development demo data |
 | `DataProtection__Certificate*` | Production | X.509 encryption for persisted DataProtection keys |
 | `Cors__AllowedOrigins` | No | Comma-separated allowed browser origins |
@@ -359,7 +363,7 @@ No live VPS or production deployment is assumed in this workspace.
 | `Hangfire__*` | No | Worker dashboard exposure and authorization |
 | `Jobs__*Cron` | No | Override background job schedules |
 
-`.env.example` provides safe local placeholders. `.env.prod.example` defines production Compose variables. Never commit real credentials.
+`.env.example` provides safe local placeholders. `.env.prod.example` defines production Compose variables. For local development email capture (never used in Production), run `docker compose --profile mailpit up -d` (Mailpit UI on `http://127.0.0.1:8025`, SMTP on `127.0.0.1:1025`). Never commit real credentials.
 
 ## Installation and Setup
 

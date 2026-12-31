@@ -20,6 +20,7 @@ flowchart LR
   PROV --> TMDB["TMDB REST"]
   PROV --> ANILIST["AniList GraphQL"]
   WORKER -- "Web Push (VAPID)" --> PUSH["Browser push services"]
+  WORKER -- "Email (SMTP / MailKit)" --> SMTP["SMTP server"]
   PUSH --> SW
 ```
 
@@ -27,11 +28,11 @@ flowchart LR
 
 | Project | Responsibility | May reference |
 |---|---|---|
-| `EpisodeAlert.Domain` | Entities, enums, value objects, pure domain services (`ReminderPlanner`, `ReleaseRegionResolver`, `ReleaseVerificationPolicy`, `QuietHours`) | nothing |
-| `EpisodeAlert.Application` | Use cases (feature folders with commands/queries), DTOs, FluentValidation validators, abstractions (`IAppDbContext`, `ICurrentUser`, `IClock`, provider ports, `INotificationChannel`, `IEmailSender`) | Domain |
-| `EpisodeAlert.Infrastructure` | EF Core `AppDbContext` + entity configurations + migrations, Identity, JWT, provider adapters (TVmaze/TMDB/AniList), HTTP resilience, Web Push, outbox processing, Hangfire storage setup, email | Application, Domain |
+| `EpisodeAlert.Domain` | Entities, enums, value objects, pure domain services (`ReminderPlanner`, `ReleaseRegionResolver`, `ReleaseVerificationPolicy`, `QuietHours`, `TrackingStatusTransitionPolicy`) | nothing |
+| `EpisodeAlert.Application` | Use cases (feature folders with commands/queries), DTOs, FluentValidation validators, abstractions (`IAppDbContext`, `ICurrentUser`, provider ports, `INotificationChannel`, `IEmailSender`, `INotificationEmailTransport`) | Domain |
+| `EpisodeAlert.Infrastructure` | EF Core `AppDbContext` + entity configurations + migrations, Identity, JWT, provider adapters (TVmaze/TMDB/AniList), HTTP resilience, Web Push, MailKit notification email transport, shared SMTP circuit breaker, outbox processing, Hangfire storage setup | Application, Domain |
 | `EpisodeAlert.API` | Controllers, auth configuration, ProblemDetails middleware, rate limiting, CORS, OpenAPI/Swagger, health checks | Application, Infrastructure |
-| `EpisodeAlert.Worker` | Hangfire server + recurring jobs, outbox dispatcher hosted service | Application, Infrastructure |
+| `EpisodeAlert.Worker` | Hangfire server + recurring jobs, `WorkerCoordinatorService` and `EmailOutboxWorkerService` hosted services | Application, Infrastructure |
 
 `EpisodeAlert.ArchitectureTests` enforces these dependency rules with NetArchTest.
 
@@ -83,34 +84,55 @@ flowchart TB
 
 ## 6. Notification engine
 
-See [NOTIFICATIONS.md](NOTIFICATIONS.md). Summary: reminder state lives in PostgreSQL (`scheduled_notifications`), Hangfire recurring jobs materialise due notifications into a **transactional outbox** (`notification_outbox`), and a dispatcher delivers via `INotificationChannel` implementations (in-app, Web Push) with idempotency keys and retry/backoff.
+See [NOTIFICATIONS.md](NOTIFICATIONS.md). Summary: reminder state lives in PostgreSQL (`scheduled_notifications`), release state transitions persist durable fan-out work items (`release_events`), and jobs materialise due notifications into a **transactional outbox** (`notification_outbox`). Three channels are implemented:
+
+* **In-app** — writes rows to `notification_history`.
+* **Web Push** — VAPID delivery dispatched by `WorkerCoordinatorService` / `OutboxDispatcher`.
+* **Email** — MailKit delivery via `MailKitNotificationEmailTransport`, isolated in `EmailOutboxWorkerService` / `EmailOutboxDispatcher` with a shared PostgreSQL SMTP circuit breaker (`smtp_circuit_breaker_states`), verification/unsubscribe/suppression lifecycle, and configuration drift diagnostics. Password-reset emails (`EmailSender.cs`) remain separate.
+
+All channels enforce idempotency keys and retry/backoff; external Web Push and SMTP deliveries are at-least-once from a database/retry perspective.
 
 ## 7. Background jobs (Worker)
 
+Hangfire registers **7** recurring jobs (all schedules configurable via `Jobs__*` settings):
+
 | Job | Default schedule | Purpose |
 |---|---|---|
-| `schedule-sync` | every 6 h | TVmaze `/schedule` + `/schedule/web` for active regions (next 7 days) |
+| `schedule-sync` | every 6 h | TVmaze `/schedule` + `/schedule/web` for active regions (default next 3 days via `Jobs:ScheduleSyncDays`) |
 | `followed-shows-sync` | every 3 h | Incremental metadata/episode sync for followed shows (stale > 12 h) |
 | `availability-sync` | daily 03:00 UTC | TMDB watch providers for followed shows |
 | `release-verification` | every 15 min | Apply source-specific verification rules to past releases |
 | `reminder-scheduler` | every 5 min | Reconcile `scheduled_notifications` with rules / releases |
-| `due-notifications` | every minute | Move due reminders into the outbox |
-| `outbox-dispatcher` | continuous (5 s poll) | Deliver outbox messages |
-| `cleanup` | daily 04:00 UTC | Expired refresh tokens, old outbox rows, stale observations |
+| `due-notifications` | every minute | Drain pending `release_events`, move due reminders into the outbox, and dispatch outbox rows |
+| `cleanup` | daily 04:00 UTC | Expired refresh tokens, old outbox/release-event rows, stale observations |
 
-All schedules are configurable (`Jobs__*` settings, cron expressions).
+In addition, two hosted polling services run continuously inside `EpisodeAlert.Worker`:
+
+* `WorkerCoordinatorService` (default 5 s poll via `Jobs:OutboxPollSeconds`) — processes pending `release_events`, enqueues due notifications, and dispatches in-app/Web Push outbox messages.
+* `EmailOutboxWorkerService` (default 5 s poll via `Notifications:Email:EmailWorkerPollSeconds`, clamped 1–60 s) — dispatches email outbox messages through `EmailOutboxDispatcher`.
 
 ## 8. Frontend architecture
 
-```
-apps/web/src
-├── app/            # providers, router, layout shell
-├── components/ui   # shadcn/ui primitives
-├── components/     # shared composite components
+```text
+apps/web/src/
+├── components/
+│   ├── ui/         # UI primitives
+│   └── ...         # shared composite components (e.g., StreamingPlatform, MyServicesFilterControl, layout)
 ├── features/
-│   ├── auth/ dashboard/ discover/ shows/ watchlist/ calendar/ notifications/ settings/
-├── lib/            # api client wiring, auth store, dates, push
+│   ├── auth/
+│   ├── calendar/
+│   ├── dashboard/
+│   ├── discover/
+│   ├── notifications/
+│   ├── settings/
+│   ├── shows/      # ShowDetailPage, MyShowsPage, recommendations, progress helpers
+│   └── stats/
+├── hooks/          # shared hooks (e.g., useUserStreamingServices, useQuickFollow, useEpisodeWatchToggle)
+├── lib/            # api client wiring, auth store, i18n, lazy loading, matching utils
 ├── locales/{en,tr}/*.json
+├── App.tsx
+├── index.css
+├── main.tsx
 └── sw.ts           # service worker (precache + push)
 ```
 
