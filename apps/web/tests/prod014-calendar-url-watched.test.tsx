@@ -604,14 +604,15 @@ describe("PROD-014 Task 2 — Calendar URL Integration", () => {
   });
 
   it("avoids URL churn on in-month arrow navigation and active view clicks, and syncs PageDown date with focus", async () => {
-    const todayKey = getLocalDateKeyInTimeZone(new Date(), "UTC");
-    const todayDate = parseLocalDateKeyToCalendarDate(todayKey);
-    const plus1Key = format(addDays(todayDate, 1), "yyyy-MM-dd");
-    const nextMonthDate = addMonths(addDays(todayDate, 1), 1);
+    const baseDateKey = "2025-06-15";
+    const baseDate = parseLocalDateKeyToCalendarDate(baseDateKey);
+    const plus1Key = format(addDays(baseDate, 1), "yyyy-MM-dd");
+    const nextMonthDate = addMonths(addDays(baseDate, 1), 1);
     const nextMonthKey = format(nextMonthDate, "yyyy-MM-dd");
+    const initialSearch = `?date=${baseDateKey}`;
 
     const searchHistory: string[] = [];
-    const { container } = renderCalendarApp(["/calendar"], {
+    const { container } = renderCalendarApp([`/calendar${initialSearch}`], {
       onLocationChange: ({ search }) => {
         searchHistory.push(search);
       },
@@ -626,17 +627,18 @@ describe("PROD-014 Task 2 — Calendar URL Integration", () => {
       within(screen.getByRole("group", { name: "Calendar view" })).getByRole("button", { name: "Month" }),
     );
     expect(searchHistory.length).toBe(initialCount);
+    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toBe(initialSearch);
 
     // ArrowRight within the same month moves focus without changing URL
-    const todayCell = container.querySelector(`[data-date="${todayKey}"]`) as HTMLElement;
+    const startCell = container.querySelector(`[data-date="${baseDateKey}"]`) as HTMLElement;
     act(() => {
-      todayCell.focus();
+      startCell.focus();
     });
     await user.keyboard("{ArrowRight}");
     await waitFor(() => {
       expect(container.querySelector(`[data-date="${plus1Key}"]`)).toHaveFocus();
     });
-    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toBe("");
+    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toBe(initialSearch);
     expect(searchHistory.length).toBe(initialCount);
 
     // PageDown crosses period, updates URL date, and restores focus to target gridcell
@@ -916,19 +918,20 @@ describe("PROD-014 Task 3 — Watched Episode Indicators", () => {
   });
 
   it("preserves day-cell accessible labels, arrow navigation, and PageDown focus restoration with watched items", async () => {
-    const todayKey = getLocalDateKeyInTimeZone(new Date(), "UTC");
-    const todayDate = parseLocalDateKeyToCalendarDate(todayKey);
-    const plus1Key = format(addDays(todayDate, 1), "yyyy-MM-dd");
-    const nextMonthKey = format(addMonths(addDays(todayDate, 1), 1), "yyyy-MM-dd");
+    const baseDateKey = "2025-06-15";
+    const baseDate = parseLocalDateKeyToCalendarDate(baseDateKey);
+    const plus1Key = format(addDays(baseDate, 1), "yyyy-MM-dd");
+    const nextMonthKey = format(addMonths(addDays(baseDate, 1), 1), "yyyy-MM-dd");
+    const initialSearch = `?date=${baseDateKey}`;
 
-    const { container } = renderCalendarApp(["/calendar"], {
+    const { container } = renderCalendarApp([`/calendar${initialSearch}`], {
       handlers: [
         http.get(`${BASE}/api/calendar`, () =>
           HttpResponse.json({
             country: "US",
             timeZone: "UTC",
-            from: todayKey,
-            to: todayKey,
+            from: baseDateKey,
+            to: baseDateKey,
             items: [
               makeCalendarItem({
                 releaseId: "rel-a11y-1",
@@ -936,7 +939,7 @@ describe("PROD-014 Task 3 — Watched Episode Indicators", () => {
                 showId: "show-a11y-1",
                 showTitle: "Watched Alpha",
                 isWatched: true,
-                scheduledAtUtc: `${todayKey}T17:00:00Z`,
+                scheduledAtUtc: `${baseDateKey}T17:00:00Z`,
               }),
               makeCalendarItem({
                 releaseId: "rel-a11y-2",
@@ -944,7 +947,7 @@ describe("PROD-014 Task 3 — Watched Episode Indicators", () => {
                 showId: "show-a11y-2",
                 showTitle: "Unwatched Beta",
                 isWatched: false,
-                scheduledAtUtc: `${todayKey}T21:00:00Z`,
+                scheduledAtUtc: `${baseDateKey}T21:00:00Z`,
               }),
             ],
           }),
@@ -953,18 +956,18 @@ describe("PROD-014 Task 3 — Watched Episode Indicators", () => {
     });
 
     await screen.findByRole("grid");
-    const todayCell = container.querySelector(`[data-date="${todayKey}"]`) as HTMLElement;
-    expect(todayCell.getAttribute("aria-label")).toMatch(/2 releases$/);
+    const startCell = container.querySelector(`[data-date="${baseDateKey}"]`) as HTMLElement;
+    expect(startCell.getAttribute("aria-label")).toMatch(/2 releases$/);
 
     const user = userEvent.setup();
     act(() => {
-      todayCell.focus();
+      startCell.focus();
     });
     await user.keyboard("{ArrowRight}");
     await waitFor(() => {
       expect(container.querySelector(`[data-date="${plus1Key}"]`)).toHaveFocus();
     });
-    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toBe("");
+    expect(screen.getByTestId("location-probe").getAttribute("data-search")).toBe(initialSearch);
 
     await user.keyboard("{PageDown}");
     await waitFor(() => {
