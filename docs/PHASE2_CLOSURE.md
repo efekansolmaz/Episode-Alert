@@ -1,5 +1,8 @@
 # EpisodeAlert — Phase 2 Official Closure Report
 
+> [!NOTE]
+> **Historical Phase 2 closure snapshot.** This document records the state accepted at Phase 2 close (`2026-11-22`). For current product status, shipped post-Phase-2 milestones, and upcoming priorities, see the canonical [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md).
+
 **Status:** **ACCEPTED & CLOSED**  
 **Branch:** `phase2/m2.1-m2.3`  
 **Phase 1 Baseline:** `phase1-security-reliability-v1` (`dd441d6`)  
@@ -105,11 +108,11 @@ All Phase 1 and Phase 2 security and reliability controls remain intact and veri
 
 ## 5. Deferred Scope (Not Included in Phase 2)
 
-The following optional enhancements remain explicitly deferred and require separate approval before implementation:
+The following optional enhancements were explicitly deferred **at Phase 2 close** (`2026-11-22`). Post-Phase-2 updates are annotated inline for traceability:
 
-- Email notification channel (`INotificationChannel` via SMTP)
-- iCalendar (`.ics`) personal subscription feed
-- OpenTelemetry / Prometheus `/metrics` endpoint
-- Watchlist JSON import/export
-- Optional foreign-key cleanup (`DB-02`)
-- `CleanupService` relational store abstraction (`ARCH-02`) beyond the approved M2.4 file extraction
+- Email notification channel (`INotificationChannel` via SMTP) — *Shipped post-Phase-2 (PRs #39–#47)*
+- iCalendar (`.ics`) personal subscription feed — *Shipped post-Phase-2 (M3.3)*
+- Watchlist JSON import/export — *Shipped post-Phase-2 (M3.3 export / backup import)*
+- OpenTelemetry / Prometheus `/metrics` endpoint — *Still deferred / not implemented*
+- Optional foreign-key cleanup (`DB-02`) — *Still deferred*
+- `CleanupService` relational store abstraction (`ARCH-02`) beyond the approved M2.4 file extraction — *Still deferred*

@@ -1,6 +1,9 @@
 # EpisodeAlert — Phase 2 Approved Technical & Product Roadmap
 
-**Status:** Approved with Amended Acceptance Criteria (Implementation begins with M2.1 upon plan sign-off)  
+> [!NOTE]
+> **Historical Phase 2 record.** Phase 2 (`M2.1`–`M2.4`) is complete and closed (see [PHASE2_CLOSURE.md](PHASE2_CLOSURE.md)). For current product status, shipped post-Phase-2 milestones, and upcoming priorities, see the canonical [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md).
+
+**Status:** Historical — Phase 2 Complete & Closed (see [PHASE2_CLOSURE.md](PHASE2_CLOSURE.md))
 **Baseline:** Phase 1 closed and tagged at `phase1-security-reliability-v1` (`dd441d6`, 70/70 backend tests, 5/5 frontend tests, 0 warnings/errors).  
 **Execution Sequence:** `M2.1` → `M2.2` → `M2.3` → `M2.4` (strictly one milestone at a time; next milestone starts only after the current milestone passes full verification).
 
@@ -57,9 +60,12 @@
 
 ---
 
-## Deferred Optional Enhancements (Requires Separate Approval)
-- Email notification channel (`INotificationChannel` via SMTP)
-- iCalendar (`.ics`) personal subscription feed
-- OpenTelemetry / Prometheus `/metrics` endpoint
-- Watchlist JSON import/export
-- Optional FK cleanup (`DB-02`) & `CleanupService` relational store abstraction (`ARCH-02`)
+## Deferred Optional Enhancements (Status as of Phase 2 Close & Post-Phase-2 Updates)
+
+The items below were deferred during Phase 2; post-Phase-2 shipping status is annotated for traceability without altering Phase 2 history:
+
+- Email notification channel (`INotificationChannel` via SMTP) — *Shipped post-Phase-2 (PRs #39–#47)*
+- iCalendar (`.ics`) personal subscription feed — *Shipped post-Phase-2 (M3.3)*
+- Watchlist JSON import/export — *Shipped post-Phase-2 (M3.3 export / backup import)*
+- OpenTelemetry / Prometheus `/metrics` endpoint — *Still deferred / not implemented*
+- Optional FK cleanup (`DB-02`) & `CleanupService` relational store abstraction (`ARCH-02`) — *Still deferred*

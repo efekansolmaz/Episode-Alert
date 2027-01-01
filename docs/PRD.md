@@ -19,7 +19,11 @@
 5. "Upcoming reminder" and "aired" notifications are distinct; aired notifications require verification evidence.
 6. Web first (responsive PWA); native mobile (React Native + Expo) later using the same API.
 
-## 4. Scope — Web MVP
+## 4. Scope
+
+> For current milestone status and post-Phase-2 priorities, see [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md).
+
+### Historical Web MVP Scope
 
 | Area | Requirements |
 |---|---|
@@ -35,7 +39,22 @@
 | PWA | Installable, offline app shell, push notifications |
 | i18n | Turkish and English; locale-aware dates |
 
-Out of scope for MVP: native apps, social features, email notifications (channel abstraction prepared), user-generated content, payments.
+*Historical note:* Email notifications were excluded from the original MVP (with the channel abstraction prepared) and have since shipped post-MVP.
+
+### Current Product Capabilities (Post-MVP Shipped)
+
+| Area | Shipped Capabilities |
+|---|---|
+| Account lifecycle | Active sessions list, per-session revocation, sign-out all devices, self-service account deletion |
+| Regional platform discovery | `GET /api/platforms/discover` catalog, Discover watch-region/platform/monetization filters, local catalog fallback |
+| My Streaming Services | Personal global list (up to 30 services) in Settings plus My Services filtering/matching across Discover, My Shows, Calendar, and Show Detail |
+| Recommendations | Show-level related/similar recommendations and personalized recommendations on Dashboard and Discover |
+| Smart Watchlist & progress | URL-persisted filters, unwatched-only discovery, per-show notification mute, batch season progress, mark watched up to episode, quick-watch actions, automatic tracking status transitions |
+| Calendar & feeds | URL filter state, watched indicators, personal iCalendar (`.ics`) subscription feeds with rotation/revocation |
+| Statistics & portability | User viewing statistics, JSON/CSV export, non-destructive JSON backup import with dry-run preview |
+| Email notifications & lifecycle | SMTP email notification channel via dedicated outbox worker & PostgreSQL circuit breaker, email verification, RFC 8058 one-click unsubscribe, resubscribe, bounce suppression recovery, configuration drift diagnostics |
+
+**Currently out of scope / not implemented:** native mobile apps (`apps/mobile` is a reserved placeholder directory only), social features, user-generated content, payments.
 
 ## 5. User journeys (acceptance)
 
