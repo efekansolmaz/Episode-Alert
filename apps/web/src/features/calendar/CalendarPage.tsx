@@ -633,7 +633,7 @@ export function CalendarPage() {
           >
             <div
               role="row"
-              className="grid grid-cols-7 gap-1 sm:gap-2 px-0.5 text-center text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
+              className="grid grid-cols-7 gap-1 lg:gap-2 px-0.5 text-center text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
             >
               {weekdayHeaders.map((w, idx) => (
                 <div key={idx} role="columnheader" aria-label={w.long} className="py-1">
@@ -648,7 +648,7 @@ export function CalendarPage() {
             </div>
             <div role="rowgroup" className="space-y-1 sm:space-y-2">
               {weeks.map((week, weekIdx) => (
-                <div key={weekIdx} role="row" className="grid grid-cols-7 gap-1 sm:gap-2">
+                <div key={weekIdx} role="row" className="grid grid-cols-7 gap-1 lg:gap-2">
                   {week.map((day) => {
                     const key = format(day, "yyyy-MM-dd");
                     const items = groupedByDate.get(key) ?? [];
@@ -680,7 +680,7 @@ export function CalendarPage() {
                         data-today={isToday ? "true" : undefined}
                         data-empty={isEmpty ? "true" : undefined}
                         data-outside-month={!isCurrentMonth && view === "month" ? "true" : undefined}
-                        className={`flex min-w-0 flex-col p-1.5 sm:p-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
+                        className={`flex min-w-0 flex-col p-1 sm:p-1.5 lg:p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
                           isEmpty ? "min-h-12 sm:min-h-24 lg:min-h-32" : "min-h-20 sm:min-h-28 lg:min-h-32"
                         } ${!isCurrentMonth && view === "month" ? "bg-[var(--bg-secondary)]" : ""} ${
                           isToday ? "border-violet-500 ring-1 ring-violet-500/60 bg-violet-500/5" : ""
@@ -732,20 +732,20 @@ export function CalendarPage() {
                                 data-watched={item.isWatched ? "true" : undefined}
                                 className={
                                   item.isWatched
-                                    ? "block min-w-0 rounded-md sm:rounded-lg border border-emerald-700! dark:border-emerald-500! bg-emerald-500/10 p-1 sm:p-2 text-[10px] sm:text-xs transition-colors hover:border-emerald-800! dark:hover:border-emerald-400! focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
-                                    : "block min-w-0 rounded-md sm:rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-1 sm:p-2 text-[10px] sm:text-xs transition-colors hover:border-violet-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                                    ? "block min-w-0 rounded-md sm:rounded-lg border border-emerald-700! dark:border-emerald-500! bg-emerald-500/10 p-1 lg:p-1.5 text-[10px] sm:text-xs transition-colors hover:border-emerald-800! dark:hover:border-emerald-400! focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                                    : "block min-w-0 rounded-md sm:rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-secondary)] p-1 lg:p-1.5 text-[10px] sm:text-xs transition-colors hover:border-violet-500/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
                                 }
                               >
                                 <div className="flex min-w-0 items-center justify-between gap-1">
                                   <span className="inline-flex min-w-0 items-center gap-1 font-semibold">
                                     {item.showType === "anime" ? (
                                       <Sparkles
-                                        className="hidden sm:inline h-3 w-3 shrink-0 text-cyan-800 dark:text-cyan-400"
+                                        className="hidden lg:inline h-3 w-3 shrink-0 text-cyan-800 dark:text-cyan-400"
                                         aria-hidden="true"
                                       />
                                     ) : (
                                       <Tv
-                                        className="hidden sm:inline h-3 w-3 shrink-0 text-violet-700 dark:text-violet-400"
+                                        className="hidden lg:inline h-3 w-3 shrink-0 text-violet-700 dark:text-violet-400"
                                         aria-hidden="true"
                                       />
                                     )}
@@ -759,9 +759,9 @@ export function CalendarPage() {
                                     />
                                   )}
                                 </div>
-                                <div className="mt-0.5 sm:mt-1 flex min-w-0 items-center justify-between gap-1 text-[10px] sm:text-[11px] text-[var(--text-muted)]">
+                                <div className="mt-0.5 sm:mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-[10px] sm:text-[11px] text-[var(--text-muted)]">
                                   <span
-                                    className={`truncate font-mono ${
+                                    className={`min-w-0 truncate font-mono ${
                                       item.isWatched
                                         ? "text-emerald-800 dark:text-emerald-300"
                                         : "text-violet-700 dark:text-violet-300"
@@ -769,10 +769,12 @@ export function CalendarPage() {
                                   >
                                     {code}
                                   </span>
-                                  <span className="hidden shrink-0 sm:inline">{timeLabel}</span>
+                                  <span className="hidden min-w-0 max-w-full truncate sm:inline">
+                                    {timeLabel}
+                                  </span>
                                 </div>
-                                <div className="mt-1 hidden md:block">
-                                  <ReleaseStatusBadge status={item.status} />
+                                <div className="mt-1 hidden min-w-0 md:block">
+                                  <ReleaseStatusBadge status={item.status} responsiveCompact />
                                 </div>
                               </Link>
                             );
