@@ -116,6 +116,11 @@ function registerBaseHandlers(profile = makeProfile(), watchlistItems: UserShowD
       ]),
     ),
     http.get(`${BASE}/api/platforms`, () => HttpResponse.json([])),
+    http.get(`${BASE}/api/platforms/discover`, ({ request }) => {
+      const countryCode = (new URL(request.url).searchParams.get("country") ?? "US").toUpperCase();
+      return HttpResponse.json({ countryCode, source: "tmdb", items: [], providers: [] });
+    }),
+    http.get(`${BASE}/api/users/me/streaming-services`, () => HttpResponse.json({ items: [] })),
     http.get(`${BASE}/api/users/me/up-next`, () => HttpResponse.json([])),
     http.get(`${BASE}/api/calendar/missed`, () => HttpResponse.json([])),
     http.get(`${BASE}/api/calendar/upcoming`, () => HttpResponse.json([])),
@@ -298,6 +303,13 @@ describe("M5.2-2 Task 3 — Dashboard Personalized Recommendations Integration",
     expect(recCalls).toBe(0);
 
     await user.click(followStarter);
+    // Onboarding remains open for multi-follow and recommendations stay disabled until Finish setup
+    expect(
+      await screen.findByRole("heading", { name: /Welcome! Let's personalize your release tracker/i }),
+    ).toBeInTheDocument();
+    expect(recCalls).toBe(0);
+
+    await user.click(screen.getByRole("button", { name: /Finish setup/i }));
 
     const recRegion = await screen.findByRole("region", { name: "Recommended for You" });
     expect(

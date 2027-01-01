@@ -63,7 +63,7 @@ test("M5.2-2 Task 3 Scenario 1: onboarding -> Dashboard recommendations -> SPA D
   await expect(page.getByRole("region", { name: recHeadingPattern })).toHaveCount(0);
   expect(recRequestCount).toBe(0);
 
-  // 2. Complete onboarding by following Fixture Chronicles directly
+  // 2. Follow Fixture Chronicles during onboarding, then finish setup explicitly
   const [followRes] = await Promise.all([
     page.waitForResponse(
       (res) => res.url().includes("/api/shows/") && res.url().endsWith("/follow") && res.status() === 200,
@@ -73,6 +73,11 @@ test("M5.2-2 Task 3 Scenario 1: onboarding -> Dashboard recommendations -> SPA D
       .click(),
   ]);
   expect(followRes.ok()).toBe(true);
+  await expect(
+    page.getByRole("heading", { name: /welcome! let's personalize|hoş geldiniz!/i }),
+  ).toBeVisible();
+  expect(recRequestCount).toBe(0);
+  await page.getByRole("button", { name: /finish setup|kurulumu tamamla/i }).click();
 
   // 3. Verify Dashboard recommendations appear from real backend fixtures (TMDB fixture yields 2 shows)
   const dashRecRegion = page.getByRole("region", { name: recHeadingPattern });
@@ -147,6 +152,11 @@ test("M5.2-2 Task 3 Scenario 2: Dashboard caps at 6 while SPA Discover displays 
       .getByRole("button", { name: /follow fixture chronicles|fixture chronicles (?:yapımını )?takip et/i })
       .click(),
   ]);
+  await expect(
+    page.getByRole("heading", { name: /welcome! let's personalize|hoş geldiniz!/i }),
+  ).toBeVisible();
+  expect(routeCalls).toBe(0);
+  await page.getByRole("button", { name: /finish setup|kurulumu tamamla/i }).click();
 
   // 2. Dashboard displays exactly 6 of the 10 items
   const recHeadingPattern = /recommended for you|sana özel öneriler/i;

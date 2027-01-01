@@ -7,8 +7,14 @@ import type { Language, ShowSummaryDto } from "@episodealert/shared-types";
 import { useAuth } from "@/lib/auth";
 import { setAppLanguage } from "@/lib/i18n";
 import { useEpisodeWatchToggle } from "@/hooks/useEpisodeWatchToggle";
+import { useUserStreamingServices } from "@/hooks/useUserStreamingServices";
 import { DashboardOnboarding, OnboardingNextStepsBanner } from "@/features/dashboard/DashboardOnboarding";
-import { getOnboardingStatus, setOnboardingStatus } from "@/features/dashboard/onboardingStorage";
+import {
+  clearOnboardingStatus,
+  getOnboardingStatus,
+  setOnboardingStatus,
+  type OnboardingStorageStatus,
+} from "@/features/dashboard/onboardingStorage";
 import { PersonalizedRecommendationsSection } from "@/features/shows/PersonalizedRecommendationsSection";
 import {
   api,
@@ -129,19 +135,32 @@ export function DashboardPage() {
   const [missedDays, setMissedDays] = React.useState<7 | 14>(14);
   const { toggleWatched, markWatched, isEpisodePending } = useEpisodeWatchToggle();
 
-  const [onboardingDismissed, setOnboardingDismissed] = React.useState(() =>
-    Boolean(getOnboardingStatus(user?.id)),
+  const [onboardingStatus, setOnboardingStatusState] = React.useState<OnboardingStorageStatus | null>(() =>
+    getOnboardingStatus(user?.id),
   );
+  const [activeOnboardingUserId, setActiveOnboardingUserId] = React.useState<string | null>(null);
   const [recentDataUserId, setRecentDataUserId] = React.useState<string | null>(() => user?.id ?? null);
   const [hasSeenActivity, setHasSeenActivity] = React.useState(false);
-  const [followedShowTitle, setFollowedShowTitle] = React.useState<string | null>(null);
+  const [followedInSession, setFollowedInSession] = React.useState<Map<string, string>>(() => new Map());
+  const [showPostOnboardingBanner, setShowPostOnboardingBanner] = React.useState(false);
   const [postFollowBannerDismissed, setPostFollowBannerDismissed] = React.useState(false);
   const prevDashboardUserIdRef = React.useRef<string | null>(user?.id ?? null);
 
+  const followedInSessionCount = followedInSession.size;
+  const followedShowTitle = React.useMemo(() => {
+    let lastTitle: string | null = null;
+    for (const title of followedInSession.values()) {
+      lastTitle = title;
+    }
+    return lastTitle;
+  }, [followedInSession]);
+
   React.useEffect(() => {
-    setOnboardingDismissed(Boolean(getOnboardingStatus(user?.id)));
+    setOnboardingStatusState(getOnboardingStatus(user?.id));
+    setActiveOnboardingUserId(null);
     setHasSeenActivity(false);
-    setFollowedShowTitle(null);
+    setFollowedInSession(new Map());
+    setShowPostOnboardingBanner(false);
     setPostFollowBannerDismissed(false);
   }, [user?.id]);
 
@@ -178,26 +197,64 @@ export function DashboardPage() {
   });
 
   const hasFollowedShows = (recentQuery.data?.totalCount ?? 0) > 0;
-  const hasAnyDashboardItems =
+  const hasFollowedTodayItems = (todayQuery.data ?? []).some((item) => item.isFollowed);
+  const hasUserOwnedDashboardActivity =
     hasFollowedShows ||
     (upNextQuery.data?.length ?? 0) > 0 ||
     (missedQuery.data?.length ?? 0) > 0 ||
     (upcomingQuery.data?.length ?? 0) > 0 ||
-    (todayQuery.data?.length ?? 0) > 0;
+    hasFollowedTodayItems;
 
   const recentDataMatchesUser = Boolean(user?.id) && recentDataUserId === user?.id;
+  const isSessionActiveForCurrentUser = Boolean(user?.id) && activeOnboardingUserId === user?.id;
+
+  const allDashboardQueriesSucceeded =
+    upNextQuery.isSuccess &&
+    missedQuery.isSuccess &&
+    upcomingQuery.isSuccess &&
+    todayQuery.isSuccess &&
+    recentQuery.isSuccess;
+
+  const hasPendingStaleActivityQuery =
+    (recentQuery.isStale && recentQuery.isFetching) ||
+    (upNextQuery.isStale && upNextQuery.isFetching) ||
+    (missedQuery.isStale && missedQuery.isFetching) ||
+    (upcomingQuery.isStale && upcomingQuery.isFetching) ||
+    (todayQuery.isStale && todayQuery.isFetching);
+
+  const isEligibleForAutoOnboarding =
+    recentDataMatchesUser &&
+    onboardingStatus === null &&
+    !hasSeenActivity &&
+    allDashboardQueriesSucceeded &&
+    !hasPendingStaleActivityQuery &&
+    !hasUserOwnedDashboardActivity;
 
   React.useEffect(() => {
-    if (!recentDataMatchesUser) {
+    if (isEligibleForAutoOnboarding && user?.id && activeOnboardingUserId !== user.id) {
+      setActiveOnboardingUserId(user.id);
+    }
+  }, [activeOnboardingUserId, isEligibleForAutoOnboarding, user?.id]);
+
+  React.useEffect(() => {
+    if (!recentDataMatchesUser || isSessionActiveForCurrentUser || hasPendingStaleActivityQuery) {
       return;
     }
-    if (hasAnyDashboardItems) {
+    if (hasUserOwnedDashboardActivity) {
       setHasSeenActivity(true);
+      if (user?.id && onboardingStatus !== "completed") {
+        setOnboardingStatus(user.id, "completed");
+        setOnboardingStatusState("completed");
+      }
     }
-    if (hasFollowedShows && user?.id) {
-      setOnboardingStatus(user.id, "completed");
-    }
-  }, [hasAnyDashboardItems, hasFollowedShows, recentDataMatchesUser, user?.id]);
+  }, [
+    hasPendingStaleActivityQuery,
+    hasUserOwnedDashboardActivity,
+    isSessionActiveForCurrentUser,
+    onboardingStatus,
+    recentDataMatchesUser,
+    user?.id,
+  ]);
 
   React.useEffect(() => {
     const nextUserId = user?.id ?? null;
@@ -216,19 +273,22 @@ export function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
-  const allDashboardQueriesSucceeded =
-    upNextQuery.isSuccess &&
-    missedQuery.isSuccess &&
-    upcomingQuery.isSuccess &&
-    todayQuery.isSuccess &&
-    recentQuery.isSuccess;
-
-  const showOnboarding =
+  const showOnboarding = isSessionActiveForCurrentUser || isEligibleForAutoOnboarding;
+  const showResumeOnboardingBanner =
+    !showOnboarding &&
     recentDataMatchesUser &&
-    !onboardingDismissed &&
-    !hasSeenActivity &&
-    allDashboardQueriesSucceeded &&
-    !hasAnyDashboardItems;
+    recentQuery.isSuccess &&
+    !hasPendingStaleActivityQuery &&
+    !hasUserOwnedDashboardActivity &&
+    onboardingStatus === "dismissed";
+
+  const shouldRenderPostOnboardingBanner =
+    showPostOnboardingBanner && !postFollowBannerDismissed && !showOnboarding;
+
+  const postOnboardingServicesQuery = useUserStreamingServices({
+    enabled: shouldRenderPostOnboardingBanner,
+  });
+  const hasSavedServices = (postOnboardingServicesQuery.data?.items?.length ?? 0) > 0;
 
   const showRecommendations =
     !showOnboarding &&
@@ -238,14 +298,48 @@ export function DashboardPage() {
     hasFollowedShows;
 
   const handleDismissOnboarding = () => {
-    setOnboardingStatus(user?.id, "dismissed");
-    setOnboardingDismissed(true);
+    const nextStatus: OnboardingStorageStatus =
+      hasFollowedShows || followedInSessionCount > 0 ? "completed" : "dismissed";
+    setOnboardingStatus(user?.id, nextStatus);
+    setOnboardingStatusState(nextStatus);
+    setActiveOnboardingUserId(null);
+  };
+
+  const handleCompleteOnboarding = () => {
+    setOnboardingStatus(user?.id, "completed");
+    setOnboardingStatusState("completed");
+    setActiveOnboardingUserId(null);
+    setHasSeenActivity(true);
+    setShowPostOnboardingBanner(true);
+    setPostFollowBannerDismissed(false);
+  };
+
+  const handleResumeOnboarding = () => {
+    clearOnboardingStatus(user?.id);
+    setOnboardingStatusState(null);
+    setHasSeenActivity(false);
+    setFollowedInSession(new Map());
+    setShowPostOnboardingBanner(false);
+    setPostFollowBannerDismissed(false);
+    setActiveOnboardingUserId(user?.id ?? null);
   };
 
   const handleOnboardingShowFollowed = (show: ShowSummaryDto) => {
-    setOnboardingStatus(user?.id, "completed");
-    setHasSeenActivity(true);
-    setFollowedShowTitle(show.title);
+    setFollowedInSession((prev) => {
+      const next = new Map(prev);
+      next.delete(show.sourceKey);
+      next.set(show.sourceKey, show.title);
+      return next;
+    });
+  };
+
+  const handleOnboardingShowUnfollowed = (show: ShowSummaryDto) => {
+    setFollowedInSession((prev) => {
+      if (!prev.has(show.sourceKey)) return prev;
+      const next = new Map(prev);
+      next.delete(show.sourceKey);
+      return next;
+    });
   };
 
   const hour = getLocalHourInTimeZone(new Date(), preferences.timeZone);
@@ -318,10 +412,40 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* Post-onboarding CTA banner for reminders & Web Push */}
-      {followedShowTitle !== null && !postFollowBannerDismissed && !showOnboarding && (
+      {/* Resume dismissed onboarding banner for zero-followed users */}
+      {showResumeOnboardingBanner && (
+        <section
+          aria-labelledby="onboarding-resume-heading"
+          className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-5"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Sparkles
+                className="mt-0.5 h-5 w-5 shrink-0 text-violet-700 dark:text-violet-300"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <h2 id="onboarding-resume-heading" className="text-base font-bold text-[var(--text-main)]">
+                  {t("dashboard:onboarding.resumeTitle")}
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {t("dashboard:onboarding.resumeDescription")}
+                </p>
+              </div>
+            </div>
+            <Button type="button" size="sm" onClick={handleResumeOnboarding} className="shrink-0 min-h-10">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>{t("dashboard:onboarding.resumeButton")}</span>
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* Post-onboarding CTA banner for reminders, Web Push & streaming services */}
+      {shouldRenderPostOnboardingBanner && (
         <OnboardingNextStepsBanner
           followedShowTitle={followedShowTitle}
+          hasSavedServices={hasSavedServices}
           onDismiss={() => setPostFollowBannerDismissed(true)}
         />
       )}
@@ -329,7 +453,10 @@ export function DashboardPage() {
       {showOnboarding ? (
         <DashboardOnboarding
           onDismiss={handleDismissOnboarding}
+          onComplete={handleCompleteOnboarding}
           onShowFollowed={handleOnboardingShowFollowed}
+          onShowUnfollowed={handleOnboardingShowUnfollowed}
+          followedCount={followedInSessionCount}
         />
       ) : (
         <>

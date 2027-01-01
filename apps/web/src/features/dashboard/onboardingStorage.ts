@@ -1,7 +1,8 @@
 export type OnboardingStorageStatus = "dismissed" | "completed";
+type MemoryOnboardingState = OnboardingStorageStatus | "cleared";
 
-// In-memory session fallback when browser storage is restricted or exceeds quota.
-const memoryFallbackStatus = new Map<string, OnboardingStorageStatus>();
+// In-memory session fallback when browser storage is restricted, exceeds quota, or partially fails.
+const memoryFallbackStatus = new Map<string, MemoryOnboardingState>();
 
 function getStorageKey(userId: string): string {
   return `ea_onboarding_${userId}`;
@@ -10,14 +11,18 @@ function getStorageKey(userId: string): string {
 export function getOnboardingStatus(userId?: string | null): OnboardingStorageStatus | null {
   if (!userId) return null;
   const key = getStorageKey(userId);
+  const mem = memoryFallbackStatus.get(key);
+  if (mem === "cleared") {
+    return null;
+  }
   try {
     const raw = localStorage.getItem(key);
     if (raw === "dismissed" || raw === "completed") {
-      return raw;
+      return mem ?? raw;
     }
-    return memoryFallbackStatus.get(key) ?? null;
+    return mem ?? null;
   } catch {
-    return memoryFallbackStatus.get(key) ?? null;
+    return mem ?? null;
   }
 }
 
@@ -32,6 +37,17 @@ export function setOnboardingStatus(
     memoryFallbackStatus.delete(key);
   } catch {
     memoryFallbackStatus.set(key, status);
+  }
+}
+
+export function clearOnboardingStatus(userId: string | undefined | null): void {
+  if (!userId) return;
+  const key = getStorageKey(userId);
+  try {
+    localStorage.removeItem(key);
+    memoryFallbackStatus.delete(key);
+  } catch {
+    memoryFallbackStatus.set(key, "cleared");
   }
 }
 
