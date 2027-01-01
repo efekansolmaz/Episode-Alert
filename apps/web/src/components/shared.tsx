@@ -60,7 +60,15 @@ export function PosterArtwork({
   );
 }
 
-export function ReleaseStatusBadge({ status }: { status: ReleaseStatus }) {
+export function ReleaseStatusBadge({
+  status,
+  responsiveCompact = false,
+  className,
+}: {
+  status: ReleaseStatus;
+  responsiveCompact?: boolean;
+  className?: string;
+}) {
   const { t } = useTranslation("common");
   const config: Record<
     ReleaseStatus,
@@ -75,10 +83,24 @@ export function ReleaseStatusBadge({ status }: { status: ReleaseStatus }) {
     unknown: { variant: "muted", icon: HelpCircle },
   };
   const { variant, icon: Icon } = config[status] ?? config.unknown;
+  const label = t(`releaseStatus.${status}`);
+  if (responsiveCompact) {
+    return (
+      <Badge
+        variant={variant}
+        title={label}
+        data-status={status}
+        className={cn("max-w-full min-w-0 px-1.5 py-0.5 text-[11px] xl:px-2 xl:text-xs", className)}
+      >
+        <Icon className="h-3 w-3 shrink-0 xl:h-3.5 xl:w-3.5" aria-hidden="true" />
+        <span className="sr-only xl:not-sr-only xl:truncate">{label}</span>
+      </Badge>
+    );
+  }
   return (
-    <Badge variant={variant}>
+    <Badge variant={variant} className={className}>
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-      <span>{t(`releaseStatus.${status}`)}</span>
+      <span>{label}</span>
     </Badge>
   );
 }

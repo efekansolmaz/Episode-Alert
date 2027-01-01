@@ -1064,4 +1064,484 @@ test.describe("PROD-018 T4 — My Streaming Services Everywhere E2E, Responsive 
       await expect(calToggle).toHaveAttribute("aria-pressed", "false");
     }
   });
+
+  test("Deterministic Sunday column responsive audit (390px, 768px, 1280px) in EN & TR with Scheduled and long status badges", async ({
+    page,
+  }) => {
+    const state: { language: "en" | "tr" } = { language: "en" };
+    const profile = () => ({
+      id: "prod018-sunday-user",
+      email: "prod018.sunday@example.com",
+      displayName: "Sunday Responsive Auditor",
+      createdAt: "2026-12-01T10:00:00Z",
+      preferences: {
+        language: state.language,
+        timeZone: "UTC",
+        defaultCountryCode: "US",
+        theme: "dark",
+        quietHoursEnabled: false,
+        quietHoursStart: "22:00",
+        quietHoursEnd: "08:00",
+      },
+      regions: [{ countryCode: "US", isPrimary: true }],
+    });
+
+    await page.addInitScript(() => {
+      if (!localStorage.getItem("ea_lang")) {
+        localStorage.setItem("ea_lang", "en");
+      }
+      if (!localStorage.getItem("ea_theme")) {
+        localStorage.setItem("ea_theme", "dark");
+      }
+    });
+
+    await page.route("**/api/**", async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const path = url.pathname;
+      const method = req.method();
+
+      if (path === "/api/auth/refresh" && method === "POST") {
+        const p = profile();
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            accessToken: "prod018-sunday-token",
+            expiresAt: "2099-01-01T00:00:00Z",
+            user: { id: p.id, email: p.email, displayName: p.displayName, createdAt: p.createdAt },
+          }),
+        });
+      }
+
+      if (path === "/api/users/me" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(profile()),
+        });
+      }
+
+      if (path === "/api/users/me/preferences" && method === "PUT") {
+        const body = req.postDataJSON() as { language?: "en" | "tr" };
+        if (body.language === "en" || body.language === "tr") {
+          state.language = body.language;
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(profile()),
+        });
+      }
+
+      if (path === "/api/users/me/streaming-services" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [
+              {
+                platformKey: "tmdb:8",
+                streamingPlatformId: "plat-netflix",
+                tmdbProviderId: 8,
+                displayName: "Netflix",
+                logoPath: null,
+                websiteUrl: null,
+                createdAt: "2026-12-01T10:00:00Z",
+              },
+              {
+                platformKey: "tmdb:15",
+                streamingPlatformId: "plat-hulu",
+                tmdbProviderId: 15,
+                displayName: "Hulu",
+                logoPath: null,
+                websiteUrl: null,
+                createdAt: "2026-12-01T10:00:00Z",
+              },
+            ],
+          }),
+        });
+      }
+
+      if (path === "/api/regions" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            { code: "US", name: "United States" },
+            { code: "TR", name: "Türkiye" },
+          ]),
+        });
+      }
+
+      if (path === "/api/platforms" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            { id: "plat-netflix", name: "Netflix", logoUrl: null, websiteUrl: null, tmdbProviderId: 8 },
+            { id: "plat-hulu", name: "Hulu", logoUrl: null, websiteUrl: null, tmdbProviderId: 15 },
+          ]),
+        });
+      }
+
+      if (path === "/api/notifications/unread-count" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ count: 0 }),
+        });
+      }
+
+      if (path === "/api/notifications/preferences" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            enabled: true,
+            channels: ["in_app"],
+            airedNotificationsEnabled: true,
+            releaseChangeNotificationsEnabled: true,
+            quietHoursEnabled: false,
+            quietHoursStart: "22:00",
+            quietHoursEnd: "08:00",
+          }),
+        });
+      }
+
+      if (path === "/api/notifications/devices" && method === "GET") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+      }
+
+      if (path === "/api/notifications/push/config" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ enabled: false, publicKey: null }),
+        });
+      }
+
+      if (path === "/api/notifications/email/config" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            enabled: false,
+            configured: false,
+            configurationStatus: "not_configured",
+            canDeliver: false,
+            availabilityReason: "not_configured",
+            cooldownUntil: null,
+            requireVerifiedEmail: false,
+            emailConfirmed: false,
+            unsubscribedAt: null,
+            deliverySuppressedAt: null,
+            deliverySuppressionReason: null,
+            failureCount: 0,
+            lastDeliveredAt: null,
+          }),
+        });
+      }
+
+      if (path === "/api/notifications/rules" && method === "GET") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+      }
+
+      if (path === "/api/auth/sessions" && method === "GET") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+      }
+
+      if (path === "/api/calendar/feed" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ configured: false, createdAt: null, lastAccessedAt: null }),
+        });
+      }
+
+      if (path === "/api/platforms/discover" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ countryCode: "US", source: "catalog", items: [], providers: [] }),
+        });
+      }
+
+      if (path === "/api/calendar" && method === "GET") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            country: "US",
+            timeZone: "UTC",
+            from: url.searchParams.get("from") ?? "2026-12-28",
+            to: url.searchParams.get("to") ?? "2027-01-31",
+            items: [
+              {
+                releaseId: "rel-sun-sched",
+                episodeId: "ep-sun-sched",
+                showId: "show-sun-sched",
+                showTitle: "Fixture Chronicles",
+                showType: "tv",
+                posterUrl: null,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                episodeName: "Sunday Signal",
+                scheduledAtUtc: "2027-01-03T18:00:00Z",
+                isTimeKnown: true,
+                countryCode: "US",
+                isRegionalMatch: true,
+                status: "scheduled",
+                confidence: "high",
+                source: "tvmaze",
+                network: "Netflix",
+                platform: null,
+                isFollowed: true,
+                isWatched: false,
+                lastVerifiedAt: "2027-01-01T12:00:00Z",
+                isDemo: false,
+              },
+              {
+                releaseId: "rel-sun-aired",
+                episodeId: "ep-sun-aired",
+                showId: "show-sun-aired",
+                showTitle: "The Extraordinary Chronicles Extended",
+                showType: "anime",
+                posterUrl: null,
+                seasonNumber: 1,
+                episodeNumber: 7,
+                episodeName: "Verified Finale",
+                scheduledAtUtc: "2027-01-10T21:00:00Z",
+                isTimeKnown: true,
+                countryCode: "US",
+                isRegionalMatch: true,
+                status: "aired_confirmed",
+                confidence: "high",
+                source: "anilist",
+                network: "Hulu",
+                platform: null,
+                isFollowed: true,
+                isWatched: true,
+                lastVerifiedAt: "2027-01-10T22:00:00Z",
+                isDemo: false,
+              },
+            ],
+          }),
+        });
+      }
+
+      return route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "unmocked", path }),
+      });
+    });
+
+    const viewports = [
+      { width: 390, height: 844, label: "390x844" },
+      { width: 768, height: 1024, label: "768x1024" },
+      { width: 1280, height: 800, label: "1280x800" },
+    ];
+    const expectedLabelsByLang = {
+      en: { scheduled: "Scheduled", aired_confirmed: "Aired (Verified)" },
+      tr: { scheduled: "Planlandı", aired_confirmed: "Yayınlandı (Doğrulandı)" },
+    } as const;
+    const sundayCases = [
+      { dateKey: "2027-01-03", status: "scheduled" as const },
+      { dateKey: "2027-01-10", status: "aired_confirmed" as const },
+    ];
+
+    for (const lang of ["en", "tr"] as const) {
+      await setLanguageViaSettings(page, lang);
+      const expectedLabels = expectedLabelsByLang[lang];
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.goto("/calendar?date=2027-01-03&myServices=1");
+        await expect(page.locator("html")).toHaveAttribute("lang", lang);
+        await expect(page.getByRole("grid")).toBeVisible();
+        await expect(page.locator('[data-date="2027-01-03"] a')).toBeVisible();
+        await expect(page.locator('[data-date="2027-01-10"] a')).toBeVisible();
+        await waitForStylesSettled(page);
+
+        const audit = await page.evaluate(
+          ({ cases, labels, width }) => {
+            const scrollWidth = document.documentElement.scrollWidth;
+            const clientWidth = document.documentElement.clientWidth;
+            const main = document.querySelector<HTMLElement>("main");
+            const nestedInteractive = main ? main.querySelectorAll("a button, button a").length : -1;
+            const controls = main
+              ? Array.from(main.querySelectorAll<HTMLElement>("button, select, input, a[href]")).filter(
+                  (el) => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                  },
+                )
+              : [];
+            const outOfViewport: string[] = [];
+            const overlaps: Array<[string, string]> = [];
+            for (let i = 0; i < controls.length; i++) {
+              const r1 = controls[i].getBoundingClientRect();
+              const l1 =
+                controls[i].getAttribute("aria-label") ??
+                controls[i].textContent?.trim() ??
+                controls[i].tagName;
+              if (r1.right > clientWidth + 1 || r1.left < -1) {
+                outOfViewport.push(`${l1} (right=${r1.right.toFixed(1)})`);
+              }
+              for (let j = i + 1; j < controls.length; j++) {
+                const r2 = controls[j].getBoundingClientRect();
+                const ox = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left);
+                const oy = Math.min(r1.bottom, r2.bottom) - Math.max(r1.top, r2.top);
+                if (ox > 2 && oy > 2) {
+                  const l2 =
+                    controls[j].getAttribute("aria-label") ??
+                    controls[j].textContent?.trim() ??
+                    controls[j].tagName;
+                  overlaps.push([l1, l2]);
+                }
+              }
+            }
+
+            const cells = cases.map(({ dateKey, status }) => {
+              const cell = document.querySelector<HTMLElement>(`[data-date="${dateKey}"]`);
+              const chip = cell?.querySelector<HTMLElement>("a");
+              const timeEl = chip?.querySelector<HTMLElement>("span.hidden.sm\\:inline");
+              const badge = chip?.querySelector<HTMLElement>(`[data-status="${status}"]`);
+              const badgeTextEl = badge?.querySelector<HTMLElement>("span");
+              const cellRect = cell?.getBoundingClientRect();
+              const chipRect = chip?.getBoundingClientRect();
+              const timeRect = timeEl?.getBoundingClientRect();
+              const badgeRect = badge?.getBoundingClientRect();
+              const badgeTextRect = badgeTextEl?.getBoundingClientRect();
+              const expectedText = labels[status];
+              return {
+                dateKey,
+                status,
+                hasCell: Boolean(cell),
+                hasChip: Boolean(chip),
+                chipRightOk:
+                  Boolean(cellRect && chipRect) &&
+                  chipRect!.right <= cellRect!.right + 1 &&
+                  chipRect!.right <= clientWidth + 1,
+                chipAriaHasStatus: (chip?.getAttribute("aria-label") ?? "").includes(expectedText),
+                timeVisible: Boolean(timeRect && timeRect.width > 0 && timeRect.height > 0),
+                timeRightOk:
+                  !timeRect ||
+                  timeRect.width === 0 ||
+                  (Boolean(cellRect) &&
+                    timeRect.right <= cellRect!.right + 1 &&
+                    timeRect.right <= clientWidth + 1),
+                badgeVisible: Boolean(badgeRect && badgeRect.width > 0 && badgeRect.height > 0),
+                badgeRightOk:
+                  !badgeRect ||
+                  badgeRect.width === 0 ||
+                  (Boolean(cellRect) &&
+                    badgeRect.right <= cellRect!.right + 1 &&
+                    badgeRect.right <= clientWidth + 1),
+                badgeTitle: badge?.getAttribute("title") ?? null,
+                badgeText: badgeTextEl?.textContent?.trim() ?? null,
+                badgeLabelVisiblyRendered: Boolean(
+                  badgeTextRect && badgeTextRect.width > 1 && badgeTextRect.height > 1,
+                ),
+                expectedText,
+                width,
+              };
+            });
+
+            return {
+              scrollWidth,
+              clientWidth,
+              nestedInteractive,
+              outOfViewport,
+              overlaps,
+              cells,
+            };
+          },
+          { cases: sundayCases, labels: expectedLabels, width: vp.width },
+        );
+
+        expect(
+          audit.scrollWidth,
+          `Sunday calendar overflow at ${lang} ${vp.label} (scrollWidth=${audit.scrollWidth}, clientWidth=${audit.clientWidth})`,
+        ).toBeLessThanOrEqual(audit.clientWidth);
+        expect(audit.nestedInteractive, `nested interactive at ${lang} ${vp.label}`).toBe(0);
+        expect(audit.outOfViewport, `out of viewport at ${lang} ${vp.label}`).toEqual([]);
+        expect(audit.overlaps, `overlaps at ${lang} ${vp.label}`).toEqual([]);
+
+        for (const c of audit.cells) {
+          expect(c.hasCell, `missing Sunday cell ${c.dateKey}`).toBe(true);
+          expect(c.hasChip, `missing chip in ${c.dateKey}`).toBe(true);
+          expect(c.chipRightOk, `chip overflow in ${c.dateKey} at ${lang} ${vp.label}`).toBe(true);
+          expect(
+            c.chipAriaHasStatus,
+            `chip aria-label missing "${c.expectedText}" in ${c.dateKey} (${lang})`,
+          ).toBe(true);
+
+          if (vp.width >= 768) {
+            expect(c.timeVisible, `time hidden in ${c.dateKey} at ${lang} ${vp.label}`).toBe(true);
+            expect(c.timeRightOk, `time overflow in ${c.dateKey} at ${lang} ${vp.label}`).toBe(true);
+            expect(c.badgeVisible, `status badge hidden in ${c.dateKey} at ${lang} ${vp.label}`).toBe(true);
+            expect(c.badgeRightOk, `status badge overflow in ${c.dateKey} at ${lang} ${vp.label}`).toBe(true);
+            expect(c.badgeTitle, `badge title mismatch in ${c.dateKey} (${lang})`).toBe(c.expectedText);
+            expect(c.badgeText, `badge accessible text mismatch in ${c.dateKey} (${lang})`).toBe(
+              c.expectedText,
+            );
+          }
+
+          if (vp.width >= 1280) {
+            expect(
+              c.badgeLabelVisiblyRendered,
+              `desktop badge label should be visible in ${c.dateKey} at ${lang} ${vp.label}`,
+            ).toBe(true);
+          }
+        }
+
+        if (vp.width === 390) {
+          const targetViolations = await page.evaluate(() => {
+            const root = document.querySelector<HTMLElement>("main section[aria-label]");
+            if (!root) return [{ label: "MISSING_ROOT" }];
+            const targets = Array.from(root.querySelectorAll<HTMLElement>("button, select, input, a[href]"))
+              .map((el) => ({ el, r: el.getBoundingClientRect() }))
+              .filter(({ r }) => r.width > 0 && r.height > 0);
+            const distToRect = (cx: number, cy: number, rect: DOMRect) => {
+              const dx = Math.max(rect.left - cx, 0, cx - rect.right);
+              const dy = Math.max(rect.top - cy, 0, cy - rect.bottom);
+              return Math.hypot(dx, dy);
+            };
+            const violations: Array<{ label: string; width: number; height: number }> = [];
+            for (const { el, r } of targets) {
+              const below24 = r.width < 24 || r.height < 24;
+              if (!below24) continue;
+              const cx = r.left + r.width / 2;
+              const cy = r.top + r.height / 2;
+              let spacingPass = true;
+              for (const other of targets) {
+                if (other.el === el) continue;
+                const dRect = distToRect(cx, cy, other.r);
+                const ocx = other.r.left + other.r.width / 2;
+                const ocy = other.r.top + other.r.height / 2;
+                const dCenter = Math.hypot(cx - ocx, cy - ocy);
+                const otherBelow24 = other.r.width < 24 || other.r.height < 24;
+                if (dRect < 12 || (otherBelow24 && dCenter < 24)) {
+                  spacingPass = false;
+                }
+              }
+              if (!spacingPass) {
+                violations.push({
+                  label: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName,
+                  width: Number(r.width.toFixed(1)),
+                  height: Number(r.height.toFixed(1)),
+                });
+              }
+            }
+            return violations;
+          });
+          expect(targetViolations, `WCAG 2.2 SC 2.5.8 target-size violations at ${lang} ${vp.label}`).toEqual(
+            [],
+          );
+        }
+      }
+    }
+  });
 });
