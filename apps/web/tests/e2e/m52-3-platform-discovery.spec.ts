@@ -36,6 +36,7 @@ test("M5.2-3 Task 3 Scenario 1: regional platform discovery, multi-platform OR, 
       .getByRole("button", { name: /follow fixture chronicles|fixture chronicles (?:yapımını )?takip et/i })
       .click(),
   ]);
+  await page.getByRole("button", { name: /finish setup|kurulumu tamamla/i }).click();
 
   const dashRecRegion = page.getByRole("region", { name: REC_HEADING });
   await expect(dashRecRegion).toBeVisible();
