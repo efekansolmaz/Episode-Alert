@@ -136,6 +136,11 @@ function renderAppWithRouter(
       ]),
     ),
     http.get(`${BASE}/api/platforms`, () => HttpResponse.json([])),
+    http.get(`${BASE}/api/platforms/discover`, ({ request }) => {
+      const countryCode = (new URL(request.url).searchParams.get("country") ?? "US").toUpperCase();
+      return HttpResponse.json({ countryCode, source: "tmdb", items: [], providers: [] });
+    }),
+    http.get(`${BASE}/api/users/me/streaming-services`, () => HttpResponse.json({ items: [] })),
     http.get(`${BASE}/api/users/me/up-next`, () => HttpResponse.json([])),
     http.get(`${BASE}/api/calendar/missed`, () => HttpResponse.json([])),
     http.get(`${BASE}/api/calendar/upcoming`, () => HttpResponse.json([])),
@@ -278,16 +283,30 @@ describe("M5.1-T1 — First-Run Onboarding, Discover Quick-Follow & URL Filter P
       });
     });
 
-    // Step 2: follow a starter show directly
+    // Step 3: follow a starter show directly — onboarding stays open for multi-follow until Finish setup
     const followStarterBtn = await screen.findByRole("button", { name: /Follow Orbit Horizon/i });
     await user.click(followStarterBtn);
 
-    // Transitions naturally to normal dashboard + shows Reminder/Web Push CTA banner
+    expect(
+      await screen.findByRole("heading", { name: /Welcome! Let's personalize your release tracker/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/1 show followed/i)).toBeInTheDocument();
+
+    // Explicit Finish transitions to normal dashboard + shows Reminder/Web Push/Streaming CTAs
+    await user.click(screen.getByRole("button", { name: /Finish setup/i }));
+
     expect(await screen.findByRole("region", { name: /Up next to watch/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Recently added to your watchlist/i })).toBeInTheDocument();
     const remindersLink = screen.getByRole("link", { name: /Configure reminders/i });
     expect(remindersLink).toHaveAttribute("href", "/notifications?tab=rules");
-    expect(screen.getByRole("link", { name: /Enable Browser Push/i })).toHaveAttribute("href", "/settings");
+    expect(screen.getByRole("link", { name: /Enable Browser Push/i })).toHaveAttribute(
+      "href",
+      "/settings#notification-preferences",
+    );
+    expect(screen.getByRole("link", { name: /Choose streaming services/i })).toHaveAttribute(
+      "href",
+      "/settings#streaming-services",
+    );
     expect(screen.queryByRole("heading", { name: /Welcome! Let's personalize/i })).not.toBeInTheDocument();
 
     // Even if subsequent visit returns 0 shows, onboarding must not reappear once completed

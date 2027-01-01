@@ -33,12 +33,22 @@ import {
   getSupportedTimeZones,
   urlBase64ToUint8Array,
 } from "@/lib/utils";
+import { scrollToHashTarget } from "@/lib/hashScroll";
 import { Badge, Button, Card, Input, Select, Skeleton, Switch } from "@/components/ui/primitives";
 import { ErrorBlock } from "@/components/shared";
 import { ReminderRulesManager } from "@/features/notifications/NotificationsPage";
 import { CalendarAndExportCards } from "@/features/settings/CalendarAndExportCards";
 import { EmailNotificationsSection } from "@/features/settings/EmailNotificationsSection";
 import { StreamingServicesCard } from "@/features/settings/StreamingServicesCard";
+
+const SETTINGS_HASH_TARGETS = new Set([
+  "streaming-services",
+  "email-notifications",
+  "notification-preferences",
+  "calendar-feed",
+  "data-export",
+  "data-import",
+]);
 
 export function SettingsPage() {
   const { t, i18n } = useTranslation(["settings", "common"]);
@@ -49,21 +59,10 @@ export function SettingsPage() {
   const lang = (i18n.language?.startsWith("tr") ? "tr" : "en") as Language;
 
   React.useEffect(() => {
-    const hashId =
-      location.hash === "#streaming-services"
-        ? "streaming-services"
-        : location.hash === "#email-notifications"
-          ? "email-notifications"
-          : null;
-    if (!hashId) return;
-    const target = document.getElementById(hashId);
-    if (!target || typeof target.scrollIntoView !== "function") return;
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
-  }, [location.hash]);
+    const raw = location.hash.startsWith("#") ? location.hash.slice(1) : "";
+    if (!SETTINGS_HASH_TARGETS.has(raw)) return;
+    return scrollToHashTarget(raw);
+  }, [location.hash, location.key]);
 
   const [displayName, setDisplayName] = React.useState(user?.displayName ?? "");
   const [currentPassword, setCurrentPassword] = React.useState("");
