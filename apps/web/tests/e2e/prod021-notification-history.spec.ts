@@ -136,11 +136,11 @@ test.describe("PROD-021 T2 — Multi-Channel Notification History", () => {
 
     // 2. External rows with readAt=null never expose Mark read.
     const pushCard = page.getByTestId("history-item-00000000-0000-0000-0000-000000000202");
-    await expect(pushCard.getByText(/subscription expired|abonelik süresi doldu/i)).toBeVisible();
+    await expect(pushCard.getByText(/^(subscription expired|abonelik süresi doldu)$/i)).toBeVisible();
     await expect(pushCard.getByRole("button", { name: /mark read|okundu işaretle/i })).toHaveCount(0);
 
     const emailCard = page.getByTestId("history-item-00000000-0000-0000-0000-000000000203");
-    await expect(emailCard.getByText(/delivery failed|gönderim başarısız/i)).toBeVisible();
+    await expect(emailCard.getByText(/^(delivery failed|gönderim başarısız)$/i)).toBeVisible();
     await expect(emailCard.getByRole("button", { name: /mark read|okundu işaretle/i })).toHaveCount(0);
 
     // 3. In-App Mark read works and removes Unread state.
