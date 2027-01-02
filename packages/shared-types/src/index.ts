@@ -860,6 +860,7 @@ export interface NotificationHistoryDto {
 
 export interface NotificationHistoryQuery extends PageQuery {
   type?: NotificationType;
+  channel?: NotificationChannel;
   unreadOnly?: boolean;
 }
 

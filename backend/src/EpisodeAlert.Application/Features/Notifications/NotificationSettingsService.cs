@@ -628,15 +628,45 @@ public sealed class NotificationSettingsService(
         return new PagedResult<ScheduledNotificationDto>(items, page.SafePage, page.SafePageSize, total);
     }
 
+    public Task<PagedResult<NotificationHistoryDto>> GetHistoryAsync(
+        NotificationType? type,
+        PageRequest page,
+        bool unreadOnly,
+        CancellationToken ct) =>
+        GetHistoryAsync(type, page, unreadOnly, channel: null, ct);
+
     public async Task<PagedResult<NotificationHistoryDto>> GetHistoryAsync(
         NotificationType? type,
         PageRequest page,
         bool unreadOnly = false,
+        NotificationChannel? channel = null,
         CancellationToken ct = default)
     {
-        var query = db.NotificationHistory.AsNoTracking().Where(h => h.UserId == UserId && h.Channel == NotificationChannel.InApp);
+        if (channel is not null && !Enum.IsDefined(channel.Value))
+        {
+            throw new AppValidationException(new Dictionary<string, string[]>
+            {
+                ["channel"] = ["Invalid notification channel."],
+            });
+        }
+        if (unreadOnly && channel is not null && channel != NotificationChannel.InApp)
+        {
+            throw new AppValidationException(new Dictionary<string, string[]>
+            {
+                ["unreadOnly"] = ["Unread filtering is only supported for in_app notifications."],
+            });
+        }
+
+        var query = db.NotificationHistory.AsNoTracking().Where(h => h.UserId == UserId);
+        if (unreadOnly)
+        {
+            query = query.Where(h => h.Channel == NotificationChannel.InApp && h.ReadAt == null);
+        }
+        else if (channel is not null)
+        {
+            query = query.Where(h => h.Channel == channel.Value);
+        }
         if (type is not null) query = query.Where(h => h.NotificationType == type);
-        if (unreadOnly) query = query.Where(h => h.ReadAt == null);
         var total = await query.CountAsync(ct);
         if (total == 0 || page.SkipLong >= total)
         {
@@ -656,6 +686,13 @@ public sealed class NotificationSettingsService(
     {
         var entry = await db.NotificationHistory.FirstOrDefaultAsync(h => h.Id == id && h.UserId == UserId, ct)
                     ?? throw new NotFoundException("Notification", id);
+        if (entry.Channel != NotificationChannel.InApp)
+        {
+            throw new AppValidationException(new Dictionary<string, string[]>
+            {
+                ["channel"] = ["Only in-app notifications can be marked as read."],
+            });
+        }
         entry.ReadAt ??= clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
     }
@@ -665,12 +702,12 @@ public sealed class NotificationSettingsService(
         var now = clock.GetUtcNow();
         if (db.Database.IsRelational())
         {
-            await db.NotificationHistory.Where(h => h.UserId == UserId && h.ReadAt == null)
+            await db.NotificationHistory.Where(h => h.UserId == UserId && h.Channel == NotificationChannel.InApp && h.ReadAt == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(h => h.ReadAt, now), ct);
         }
         else
         {
-            var unread = await db.NotificationHistory.Where(h => h.UserId == UserId && h.ReadAt == null).ToListAsync(ct);
+            var unread = await db.NotificationHistory.Where(h => h.UserId == UserId && h.Channel == NotificationChannel.InApp && h.ReadAt == null).ToListAsync(ct);
             foreach (var h in unread) h.ReadAt = now;
             await db.SaveChangesAsync(ct);
         }

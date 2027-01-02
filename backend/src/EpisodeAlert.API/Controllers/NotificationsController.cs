@@ -174,8 +174,9 @@ public sealed class NotificationsController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         [FromQuery] bool unreadOnly = false,
+        [FromQuery] NotificationChannel? channel = null,
         CancellationToken ct = default) =>
-        notifications.GetHistoryAsync(type, new PageRequest(page, pageSize), unreadOnly, ct);
+        notifications.GetHistoryAsync(type, new PageRequest(page, pageSize), unreadOnly, channel, ct);
 
     [HttpGet("unread-count")]
     public Task<CountDto> GetUnreadCount(CancellationToken ct) => notifications.GetUnreadCountAsync(ct);

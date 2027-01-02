@@ -5,7 +5,13 @@
   "tabHistory": "Bildirim geçmişi",
   "tabRules": "Hatırlatıcı kuralları",
   "markAllRead": "Tümünü okundu işaretle",
+  "markAllInAppRead": "Tümünü okundu işaretle (Uygulama içi)",
   "markRead": "Okundu işaretle",
+  "channelFilterLabel": "Kanala göre filtrele",
+  "channelFilterAll": "Tüm kanallar",
+  "unknownChannel": "Bildirim",
+  "unreadBadge": "Okunmamış",
+  "unreadOnlyInAppHint": "Okunmamış filtresi yalnızca uygulama içi bildirimler için geçerlidir.",
   "filterAll": "Tüm bildirimler",
   "filterReminders": "Yaklaşan hatırlatıcılar",
   "filterAired": "Yayınlanan bölümler",
@@ -15,6 +21,9 @@
   "emptyUpcoming": "Planlanmış bekleyen hatırlatıcı bulunmuyor. Yaklaşan bölümü olan bir yapımı takip edin ve en az bir kuralı etkinleştirin.",
   "statusAwareHint": "Yaklaşan hatırlatıcılar ve uyarılar yalnızca sessize alınmamış ve İzleniyor durumundaki yapımlar için planlanır.",
   "emptyHistory": "Henüz gönderilmiş bir bildirim yok.",
+  "emptyHistoryInApp": "Bu filtreye uyan uygulama içi bildirim yok.",
+  "emptyHistoryWebPush": "Bu filtreye uyan tarayıcı bildirimi gönderim kaydı yok.",
+  "emptyHistoryEmail": "Bu filtreye uyan e-posta gönderim kaydı yok.",
   "emptyUnreadHistory": "Hepsini okudunuz — bu filtreye uyan okunmamış bildirim yok.",
   "markReadError": "Bildirim okundu olarak işaretlenemedi.",
   "markAllReadError": "Tüm bildirimler okundu olarak işaretlenemedi.",
@@ -64,5 +73,18 @@
     "aired": "Bölüm yayınlandı",
     "release_changed": "Yayın zamanı değişti",
     "test": "Test bildirimi"
+  },
+  "deliveryStatus": {
+    "delivered": "Teslim edildi",
+    "failed": "Gönderim başarısız",
+    "expired_subscription": "Abonelik süresi doldu"
+  },
+  "recovery": {
+    "emailFailed": "E-posta gönderimi başarısız oldu. E-posta doğrulama, izin ve gönderim ayarlarınızı kontrol edin.",
+    "pushExpired": "Bu tarayıcı bildirim aboneliğinin süresi doldu. Ayarlar'dan tarayıcı bildirimlerini kontrol edin veya yeniden etkinleştirin.",
+    "pushFailed": "Tarayıcı bildirimi gönderilemedi. Tarayıcı bildirim ayarlarınızı ve kayıtlı cihazlarınızı kontrol edin.",
+    "genericFailed": "Bu bildirim teslim edilemedi. Bu durum devam ederse bildirim ayarlarınızı kontrol edin.",
+    "openEmailSettings": "E-posta ayarlarını incele",
+    "openNotificationSettings": "Bildirim ayarlarını incele"
   }
 }

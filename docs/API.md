@@ -468,7 +468,7 @@ interface DiscoverPlatformsResponse {
 | POST | `/api/notifications/email/suppression/clear` | — | 200 `EmailConfigDto` (clears bounce suppression & resets failure count; never clears unsubscribe) |
 | POST | `/api/notifications/test` | — | 202 (enqueues a test notification through the outbox; rate-limited) |
 | GET | `/api/notifications/upcoming` | `page`, `pageSize` | `Paged<ScheduledNotificationDto>` |
-| GET | `/api/notifications/history` | `type?`, `unreadOnly=false`, `page`, `pageSize` | `Paged<NotificationHistoryDto>` |
+| GET | `/api/notifications/history` | `type?`, `channel?`, `unreadOnly=false`, `page`, `pageSize` | `Paged<NotificationHistoryDto>` |
 | GET | `/api/notifications/unread-count` | — | `{ count }` |
 | POST | `/api/notifications/history/{id}/read` | — | 204 |
 | POST | `/api/notifications/history/read-all` | — | 204 |
@@ -508,6 +508,8 @@ interface NotificationHistoryDto {
 ```
 
 Rules: `offsetMinutes` 1–43 200 (30 days); max 20 rules per user; `(offsetMinutes, channel)` unique per user. When `RequireVerifiedEmail=true`, enabling `email` in preferences or creating/enabling an `email` reminder rule while unverified returns `409 email_not_verified` (disabling `email` and managing `in_app`/`web_push` remain allowed). Saving `email` preferences/rules is permitted while SMTP is unconfigured.
+
+History semantics: When `channel` is omitted and `unreadOnly=false`, `GET /api/notifications/history` returns entries across all supported channels (`in_app`, `web_push`, `email`), ordered by `sentAt DESC, id DESC`. When `channel` is provided, results are restricted strictly to that channel. Unread state applies exclusively to `in_app`: clients must treat `readAt` as meaningful only for `in_app` (existing worker write paths may set a non-null `readAt` timestamp on `web_push`/`email` delivery rows). `unreadOnly=true` without `channel` returns unread `in_app` entries only; `unreadOnly=true` combined with `channel=web_push` or `channel=email` returns `400 validation_failed`. `POST /api/notifications/history/{id}/read` returns `400 validation_failed` for non-`in_app` entries (`404 not_found` when missing or owned by another user), and `POST /api/notifications/history/read-all` updates only unread `in_app` entries. Internal delivery error strings are never exposed.
 
 ## Health
 

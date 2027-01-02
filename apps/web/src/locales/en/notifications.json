@@ -5,7 +5,13 @@
   "tabHistory": "Notification history",
   "tabRules": "Reminder rules",
   "markAllRead": "Mark all as read",
+  "markAllInAppRead": "Mark all as read (In-app)",
   "markRead": "Mark read",
+  "channelFilterLabel": "Filter by channel",
+  "channelFilterAll": "All channels",
+  "unknownChannel": "Notification",
+  "unreadBadge": "Unread",
+  "unreadOnlyInAppHint": "Unread filtering applies only to in-app notifications.",
   "filterAll": "All notifications",
   "filterReminders": "Upcoming reminders",
   "filterAired": "Aired episodes",
@@ -15,6 +21,9 @@
   "emptyUpcoming": "No pending reminders scheduled. Follow a title with upcoming episodes and enable at least one reminder rule.",
   "statusAwareHint": "Upcoming reminders and alerts are scheduled for unmuted shows with status Watching.",
   "emptyHistory": "No notifications have been delivered yet.",
+  "emptyHistoryInApp": "No in-app notifications match this filter.",
+  "emptyHistoryWebPush": "No browser push delivery records match this filter.",
+  "emptyHistoryEmail": "No email delivery records match this filter.",
   "emptyUnreadHistory": "You're all caught up — no unread notifications match this filter.",
   "markReadError": "Could not mark notification as read.",
   "markAllReadError": "Could not mark all notifications as read.",
@@ -64,5 +73,18 @@
     "aired": "Episode aired",
     "release_changed": "Schedule changed",
     "test": "Test notification"
+  },
+  "deliveryStatus": {
+    "delivered": "Delivered",
+    "failed": "Delivery failed",
+    "expired_subscription": "Subscription expired"
+  },
+  "recovery": {
+    "emailFailed": "Email delivery failed. Review your email verification, consent, and delivery settings.",
+    "pushExpired": "This browser push subscription expired. Review or re-enable browser notifications in Settings.",
+    "pushFailed": "Browser push delivery failed. Review your browser notification settings and registered devices.",
+    "genericFailed": "This notification could not be delivered. Review your notification settings if this keeps happening.",
+    "openEmailSettings": "Review email settings",
+    "openNotificationSettings": "Review notification settings"
   }
 }
