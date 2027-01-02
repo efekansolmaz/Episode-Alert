@@ -1087,4 +1087,46 @@ describe("@episodealert/api-client", () => {
       retryAfter: 90,
     });
   });
+
+  it("serializes optional channel filter on notifications.history while omitting undefined channel", async () => {
+    const emptyPage = { items: [], page: 1, pageSize: 20, totalCount: 0, totalPages: 0 };
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(emptyPage));
+    const client = new ApiClient({ baseUrl: "http://api.local", fetch: fetchMock });
+    client.setAccessToken("valid-token");
+
+    await client.notifications.history();
+    await client.notifications.history({
+      type: "aired",
+      channel: undefined,
+      unreadOnly: true,
+      page: 2,
+      pageSize: 10,
+    });
+    await client.notifications.history({ channel: "in_app" });
+    await client.notifications.history({ channel: "web_push" });
+    await client.notifications.history({
+      channel: "email",
+      type: "upcoming_reminder",
+      page: 1,
+      pageSize: 25,
+    });
+
+    const requestedUrls = fetchMock.mock.calls.map(([input]) => new URL(String(input)));
+    expect(requestedUrls[0].pathname).toBe("/api/notifications/history");
+    expect(requestedUrls[0].searchParams.has("channel")).toBe(false);
+
+    expect(requestedUrls[1].searchParams.has("channel")).toBe(false);
+    expect(requestedUrls[1].searchParams.get("type")).toBe("aired");
+    expect(requestedUrls[1].searchParams.get("unreadOnly")).toBe("true");
+    expect(requestedUrls[1].searchParams.get("page")).toBe("2");
+    expect(requestedUrls[1].searchParams.get("pageSize")).toBe("10");
+
+    expect(requestedUrls[2].searchParams.get("channel")).toBe("in_app");
+    expect(requestedUrls[3].searchParams.get("channel")).toBe("web_push");
+
+    expect(requestedUrls[4].searchParams.get("channel")).toBe("email");
+    expect(requestedUrls[4].searchParams.get("type")).toBe("upcoming_reminder");
+    expect(requestedUrls[4].searchParams.get("page")).toBe("1");
+    expect(requestedUrls[4].searchParams.get("pageSize")).toBe("25");
+  });
 });

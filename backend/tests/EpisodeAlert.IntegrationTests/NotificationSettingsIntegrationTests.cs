@@ -30,6 +30,7 @@ public sealed class NotificationSettingsIntegrationTests(PostgresFixture postgre
         var userBId = await RegisterAsync(clientB, $"notif-b-{Guid.NewGuid():N}@example.com");
 
         Guid unreadTest1Id;
+        Guid webPushOnlyId;
         Guid userBEntryId;
         string expectedTie1Title;
         string expectedTie2Title;
@@ -51,21 +52,27 @@ public sealed class NotificationSettingsIntegrationTests(PostgresFixture postgre
             await db.SaveChangesAsync();
 
             unreadTest1Id = unreadTest1.Id;
+            webPushOnlyId = webPushOnly.Id;
             userBEntryId = otherUser.Id;
             (expectedTie1Title, expectedTie2Title) = tieA.Id.CompareTo(tieB.Id) > 0
                 ? (tieA.Title, tieB.Title)
                 : (tieB.Title, tieA.Title);
         }
 
-        // All InApp rows vs unreadOnly=true.
+        // Omitted channel returns all channels; explicit channel=in_app filters to InApp only; unreadOnly=true is InApp only.
         var allHistory = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>(
             "/api/notifications/history?page=1&pageSize=20", Json))!;
-        allHistory.TotalCount.Should().Be(6);
+        allHistory.TotalCount.Should().Be(7);
+
+        var inAppHistory = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>(
+            "/api/notifications/history?channel=in_app&page=1&pageSize=20", Json))!;
+        inAppHistory.TotalCount.Should().Be(6);
+        inAppHistory.Items.Should().OnlyContain(h => h.Channel == NotificationChannel.InApp);
 
         var unreadAll = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>(
             "/api/notifications/history?unreadOnly=true&page=1&pageSize=20", Json))!;
         unreadAll.TotalCount.Should().Be(5);
-        unreadAll.Items.Should().OnlyContain(h => h.ReadAt == null);
+        unreadAll.Items.Should().OnlyContain(h => h.ReadAt == null && h.Channel == NotificationChannel.InApp);
 
         // Combined type=test & unreadOnly=true with page=1..4 (proves Id tie-breaker ordering on identical SentAt).
         var testUnreadPage1 = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>(
@@ -99,7 +106,7 @@ public sealed class NotificationSettingsIntegrationTests(PostgresFixture postgre
             "/api/notifications/history?type=test&unreadOnly=true&page=1&pageSize=20", Json))!;
         afterMarkOne.Items.Select(h => h.Title).Should().Equal("Unread Test 2", expectedTie1Title, expectedTie2Title);
 
-        // Read-all is idempotent and resets unread-count to 0 for User A only.
+        // Read-all is idempotent, resets unread-count to 0 for User A only, and leaves WebPush rows untouched.
         var readAll1 = await clientA.PostAsync("/api/notifications/history/read-all", null);
         readAll1.StatusCode.Should().Be(HttpStatusCode.NoContent);
         var readAll2 = await clientA.PostAsync("/api/notifications/history/read-all", null);
@@ -114,6 +121,184 @@ public sealed class NotificationSettingsIntegrationTests(PostgresFixture postgre
 
         var countB = (await clientB.GetFromJsonAsync<CountDto>("/api/notifications/unread-count", Json))!;
         countB.Count.Should().Be(1);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var webPushRow = await db.NotificationHistory.FindAsync(webPushOnlyId);
+            webPushRow.Should().NotBeNull();
+            webPushRow!.ReadAt.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task History_MultiChannelDeliveryIsolationOrderingAndErrorSafety_WorkEndToEndOnPostgres()
+    {
+        await using var factory = new EpisodeAlertApiFactory(postgres.ConnectionString);
+        using var clientA = factory.CreateClient();
+        using var clientB = factory.CreateClient();
+
+        var userAId = await RegisterAsync(clientA, $"mch-a-{Guid.NewGuid():N}@example.com");
+        var userBId = await RegisterAsync(clientB, $"mch-b-{Guid.NewGuid():N}@example.com");
+
+        const string secretSmtpError = "secret-smtp-error: 535 Authentication failed for smtp.internal";
+        const string secretPushError = "secret-push-error: 410 Gone https://push.internal/sub/999";
+
+        Guid inAppUnreadId;
+        Guid pushExpiredId;
+        Guid emailFailedId;
+        Guid userBEmailId;
+        string expectedTieFirst;
+        string expectedTieSecond;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = factory.Clock.GetUtcNow();
+            var tieTime = now.AddMinutes(-3);
+            var sharedOutboxId = Guid.NewGuid();
+            var device1 = new NotificationDevice
+            {
+                UserId = userAId,
+                DeviceType = DeviceType.WebPush,
+                PushEndpoint = $"https://push.example.test/mch-1/{Guid.NewGuid():N}",
+                PublicKey = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+                AuthKey = "tBHItJI5svbpez7KI4CCXg",
+                IsActive = true,
+            };
+            var device2 = new NotificationDevice
+            {
+                UserId = userAId,
+                DeviceType = DeviceType.WebPush,
+                PushEndpoint = $"https://push.example.test/mch-2/{Guid.NewGuid():N}",
+                PublicKey = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+                AuthKey = "tBHItJI5svbpez7KI4CCXg",
+                IsActive = false,
+            };
+
+            db.NotificationDevices.AddRange(device1, device2);
+
+            var inAppUnread = MakeHistory(userAId, NotificationType.Aired, NotificationChannel.InApp, now.AddMinutes(-1), null, "InApp Aired", outboxId: sharedOutboxId);
+            var pushDevice1 = MakeHistory(userAId, NotificationType.Aired, NotificationChannel.WebPush, now.AddMinutes(-2), null, "Push Delivered", DeliveryStatus.Delivered, deviceId: device1.Id, outboxId: sharedOutboxId);
+            var pushExpired = MakeHistory(userAId, NotificationType.Aired, NotificationChannel.WebPush, tieTime, null, "Push Expired", DeliveryStatus.ExpiredSubscription, secretPushError, deviceId: device2.Id, outboxId: sharedOutboxId);
+            var emailDelivered = MakeHistory(userAId, NotificationType.UpcomingReminder, NotificationChannel.Email, tieTime, readAt: tieTime, "Email Delivered", DeliveryStatus.Delivered);
+            var emailFailed = MakeHistory(userAId, NotificationType.Aired, NotificationChannel.Email, now.AddMinutes(-4), null, "Email Failed", DeliveryStatus.Failed, secretSmtpError, outboxId: sharedOutboxId);
+            var userBEmail = MakeHistory(userBId, NotificationType.Aired, NotificationChannel.Email, now, null, "User B Email", DeliveryStatus.Delivered);
+
+            db.NotificationHistory.AddRange(inAppUnread, pushDevice1, pushExpired, emailDelivered, emailFailed, userBEmail);
+            await db.SaveChangesAsync();
+
+            inAppUnreadId = inAppUnread.Id;
+            pushExpiredId = pushExpired.Id;
+            emailFailedId = emailFailed.Id;
+            userBEmailId = userBEmail.Id;
+            (expectedTieFirst, expectedTieSecond) = pushExpired.Id.CompareTo(emailDelivered.Id) > 0
+                ? (pushExpired.Title, emailDelivered.Title)
+                : (emailDelivered.Title, pushExpired.Title);
+        }
+
+        // Raw JSON inspection: snake_case channel & deliveryStatus, zero internal error leakage, cross-user isolation.
+        var allResp = await clientA.GetAsync("/api/notifications/history?page=1&pageSize=20");
+        allResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var allRaw = await allResp.Content.ReadAsStringAsync();
+        allRaw.Should().NotContain(secretSmtpError);
+        allRaw.Should().NotContain(secretPushError);
+        allRaw.Should().NotContain("User B Email");
+        using (var doc = JsonDocument.Parse(allRaw))
+        {
+            var items = doc.RootElement.GetProperty("items");
+            items.GetArrayLength().Should().Be(5);
+            doc.RootElement.GetProperty("totalCount").GetInt32().Should().Be(5);
+
+            var channels = items.EnumerateArray().Select(e => e.GetProperty("channel").GetString()).ToArray();
+            channels.Should().BeEquivalentTo(["in_app", "web_push", "web_push", "email", "email"]);
+
+            var statuses = items.EnumerateArray().Select(e => e.GetProperty("deliveryStatus").GetString()).ToArray();
+            statuses.Should().BeEquivalentTo(["delivered", "delivered", "expired_subscription", "delivered", "failed"]);
+
+            foreach (var item in items.EnumerateArray())
+            {
+                item.TryGetProperty("error", out _).Should().BeFalse();
+                item.TryGetProperty("deviceId", out _).Should().BeFalse();
+            }
+
+            var titles = items.EnumerateArray().Select(e => e.GetProperty("title").GetString()).ToArray();
+            titles.Should().Equal("InApp Aired", "Push Delivered", expectedTieFirst, expectedTieSecond, "Email Failed");
+        }
+
+        // Pagination across mixed channels respects deterministic ordering and handles out-of-range pages.
+        var page1 = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?page=1&pageSize=2", Json))!;
+        var page2 = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?page=2&pageSize=2", Json))!;
+        var page3 = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?page=3&pageSize=2", Json))!;
+        var page4 = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?page=4&pageSize=2", Json))!;
+        page1.Items.Select(i => i.Title).Should().Equal("InApp Aired", "Push Delivered");
+        page2.Items.Select(i => i.Title).Should().Equal(expectedTieFirst, expectedTieSecond);
+        page3.Items.Select(i => i.Title).Should().Equal("Email Failed");
+        page4.Items.Should().BeEmpty();
+        page4.TotalCount.Should().Be(5);
+
+        // Channel filtering and type + channel combination.
+        var pushOnly = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?channel=web_push", Json))!;
+        pushOnly.Items.Select(i => i.Title).Should().Equal("Push Delivered", "Push Expired");
+
+        var emailAired = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?channel=email&type=aired", Json))!;
+        emailAired.Items.Should().ContainSingle(i => i.Title == "Email Failed" && i.DeliveryStatus == DeliveryStatus.Failed);
+
+        // Unread count before read-all excludes external-channel rows even when their ReadAt is null.
+        var unreadCountBefore = (await clientA.GetFromJsonAsync<CountDto>("/api/notifications/unread-count", Json))!;
+        unreadCountBefore.Count.Should().Be(1);
+
+        // unreadOnly semantics.
+        var unreadImplicit = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?unreadOnly=true", Json))!;
+        unreadImplicit.Items.Should().ContainSingle(i => i.Id == inAppUnreadId);
+
+        var unreadAired = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?type=aired&unreadOnly=true", Json))!;
+        unreadAired.Items.Should().ContainSingle(i => i.Id == inAppUnreadId);
+
+        var unreadInApp = (await clientA.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?unreadOnly=true&channel=in_app", Json))!;
+        unreadInApp.Items.Should().ContainSingle(i => i.Id == inAppUnreadId);
+
+        foreach (var badUrl in new[]
+                 {
+                     "/api/notifications/history?unreadOnly=true&channel=web_push",
+                     "/api/notifications/history?unreadOnly=true&channel=email",
+                     "/api/notifications/history?unreadOnly=true&channel=sms",
+                     "/api/notifications/history?channel=sms",
+                     "/api/notifications/history?channel=999",
+                 })
+        {
+            var badResp = await clientA.GetAsync(badUrl);
+            badResp.StatusCode.Should().Be(HttpStatusCode.BadRequest, badUrl);
+            var badBody = await badResp.Content.ReadFromJsonAsync<JsonElement>(Json);
+            badBody.GetProperty("code").GetString().Should().Be("validation_failed", badUrl);
+        }
+
+        // MarkRead rejects external channels with 400 validation_failed; cross-user returns 404.
+        var markPushResp = await clientA.PostAsync($"/api/notifications/history/{pushExpiredId}/read", null);
+        markPushResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await markPushResp.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("code").GetString().Should().Be("validation_failed");
+
+        var markEmailResp = await clientA.PostAsync($"/api/notifications/history/{emailFailedId}/read", null);
+        markEmailResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await markEmailResp.Content.ReadFromJsonAsync<JsonElement>(Json)).GetProperty("code").GetString().Should().Be("validation_failed");
+
+        var markOtherResp = await clientA.PostAsync($"/api/notifications/history/{userBEmailId}/read", null);
+        markOtherResp.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // MarkAllRead updates only unread InApp rows in PostgreSQL.
+        var markAllResp = await clientA.PostAsync("/api/notifications/history/read-all", null);
+        markAllResp.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var unreadCount = (await clientA.GetFromJsonAsync<CountDto>("/api/notifications/unread-count", Json))!;
+        unreadCount.Count.Should().Be(0);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            (await db.NotificationHistory.FindAsync(inAppUnreadId))!.ReadAt.Should().NotBeNull();
+            (await db.NotificationHistory.FindAsync(pushExpiredId))!.ReadAt.Should().BeNull();
+            (await db.NotificationHistory.FindAsync(emailFailedId))!.ReadAt.Should().BeNull();
+            (await db.NotificationHistory.FindAsync(userBEmailId))!.ReadAt.Should().BeNull();
+        }
     }
 
     [Fact]
@@ -171,16 +356,22 @@ public sealed class NotificationSettingsIntegrationTests(PostgresFixture postgre
         NotificationChannel channel,
         DateTimeOffset sentAt,
         DateTimeOffset? readAt,
-        string title) => new()
+        string title,
+        DeliveryStatus deliveryStatus = DeliveryStatus.Delivered,
+        string? error = null,
+        Guid? deviceId = null,
+        Guid? outboxId = null) => new()
         {
             UserId = userId,
-            OutboxId = Guid.NewGuid(),
+            OutboxId = outboxId ?? Guid.NewGuid(),
             NotificationType = type,
             Channel = channel,
+            DeviceId = deviceId,
             Title = title,
             Body = $"{title} body",
             SentAt = sentAt,
-            DeliveryStatus = DeliveryStatus.Delivered,
+            DeliveryStatus = deliveryStatus,
+            Error = error,
             ReadAt = readAt,
         };
 }

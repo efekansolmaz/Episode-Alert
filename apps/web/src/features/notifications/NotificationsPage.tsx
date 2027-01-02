@@ -15,6 +15,15 @@ import { useAuth } from "@/lib/auth";
 import { api, formatEpisodeCode, formatInstant, formatOffsetMinutes } from "@/lib/utils";
 import { Badge, Button, Card, Input, Select, Skeleton, Switch } from "@/components/ui/primitives";
 import { EmptyBlock, ErrorBlock } from "@/components/shared";
+import {
+  HISTORY_CHANNEL_FILTERS,
+  channelSupportsUnreadFilter,
+  getDeliveryRecoveryGuidance,
+  getKnownChannel,
+  getKnownDeliveryStatus,
+  isUnreadInAppNotification,
+  type HistoryChannelFilter,
+} from "./notificationHistoryHelpers";
 
 type TabKey = "upcoming" | "history" | "rules";
 type OffsetUnit = "minutes" | "hours" | "days";
@@ -70,22 +79,53 @@ function PaginationControls({
 }
 
 export function NotificationsPage() {
+  const { user } = useAuth();
+  return <NotificationsPageContent key={user?.id ?? "anonymous"} />;
+}
+
+function NotificationsPageContent() {
   const { t, i18n } = useTranslation(["notifications", "common"]);
-  const { preferences } = useAuth();
+  const { user, preferences, getActiveUserId } = useAuth();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const lang = (i18n.language?.startsWith("tr") ? "tr" : "en") as Language;
 
   const rawTab = searchParams.get("tab");
   const tab: TabKey = rawTab === "history" || rawTab === "rules" ? rawTab : "upcoming";
+  const [historyChannel, setHistoryChannel] = React.useState<HistoryChannelFilter>("all");
   const [historyType, setHistoryType] = React.useState<"" | NotificationType>("");
   const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [upcomingPage, setUpcomingPage] = React.useState(1);
   const [historyPage, setHistoryPage] = React.useState(1);
   const [markingReadIds, setMarkingReadIds] = React.useState<Set<string>>(() => new Set());
+  const [isMarkAllPending, setIsMarkAllPending] = React.useState(false);
+
+  const isMountedRef = React.useRef(true);
+  const markingReadIdsRef = React.useRef<Set<string>>(new Set());
+  const markAllInFlightRef = React.useRef(false);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const supportsUnreadFilter = channelSupportsUnreadFilter(historyChannel);
+  const effectiveUnreadOnly = supportsUnreadFilter && unreadOnly;
+  const queryChannel: NotificationChannel | undefined = historyChannel === "all" ? undefined : historyChannel;
 
   const changeTab = (next: TabKey) => {
     setSearchParams({ tab: next }, { replace: true });
+  };
+
+  const handleChannelChange = (next: HistoryChannelFilter) => {
+    if (next === historyChannel) return;
+    setHistoryChannel(next);
+    setHistoryPage(1);
+    if (!channelSupportsUnreadFilter(next)) {
+      setUnreadOnly(false);
+    }
   };
 
   const unreadCountQuery = useQuery({
@@ -100,15 +140,25 @@ export function NotificationsPage() {
   });
 
   const historyQuery = useQuery({
-    queryKey: ["notifications", "history", historyType, unreadOnly, historyPage, PAGE_SIZE],
+    queryKey: [
+      "notifications",
+      "history",
+      user?.id ?? null,
+      historyChannel,
+      historyType,
+      effectiveUnreadOnly,
+      historyPage,
+      PAGE_SIZE,
+    ],
     queryFn: () =>
       api.notifications.history({
+        channel: queryChannel,
         type: historyType || undefined,
-        unreadOnly: unreadOnly || undefined,
+        unreadOnly: effectiveUnreadOnly || undefined,
         page: historyPage,
         pageSize: PAGE_SIZE,
       }),
-    enabled: tab === "history",
+    enabled: tab === "history" && Boolean(user?.id),
   });
 
   React.useEffect(() => {
@@ -128,37 +178,83 @@ export function NotificationsPage() {
   }, [historyQuery.data, historyPage]);
 
   const markReadMutation = useMutation({
-    mutationFn: async (id: string) => {
-      setMarkingReadIds((prev) => new Set(prev).add(id));
+    mutationFn: async ({ id, requestUserId }: { id: string; requestUserId: string | null }) => {
       try {
         await api.notifications.markRead(id);
+        return { requestUserId };
       } finally {
-        setMarkingReadIds((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
+        if (isMountedRef.current && getActiveUserId() === requestUserId) {
+          markingReadIdsRef.current.delete(id);
+          setMarkingReadIds((prev) => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }
       }
     },
-    onSuccess: () => {
+    onSuccess: ({ requestUserId }) => {
+      if (!isMountedRef.current || getActiveUserId() !== requestUserId) return;
       void queryClient.invalidateQueries({ queryKey: ["notifications", "history"] });
       void queryClient.invalidateQueries({ queryKey: ["unread-count"] });
     },
-    onError: (err) => {
+    onError: (err, { requestUserId }) => {
+      if (!isMountedRef.current || getActiveUserId() !== requestUserId) return;
       toast.error(err instanceof ApiError ? err.message : t("notifications:markReadError"));
     },
   });
 
   const markAllReadMutation = useMutation({
-    mutationFn: () => api.notifications.markAllRead(),
-    onSuccess: () => {
+    mutationFn: async ({ requestUserId }: { requestUserId: string | null }) => {
+      try {
+        await api.notifications.markAllRead();
+        return { requestUserId };
+      } finally {
+        if (isMountedRef.current && getActiveUserId() === requestUserId) {
+          markAllInFlightRef.current = false;
+          setIsMarkAllPending(false);
+        }
+      }
+    },
+    onSuccess: ({ requestUserId }) => {
+      if (!isMountedRef.current || getActiveUserId() !== requestUserId) return;
       void queryClient.invalidateQueries({ queryKey: ["notifications", "history"] });
       void queryClient.invalidateQueries({ queryKey: ["unread-count"] });
     },
-    onError: (err) => {
+    onError: (err, { requestUserId }) => {
+      if (!isMountedRef.current || getActiveUserId() !== requestUserId) return;
       toast.error(err instanceof ApiError ? err.message : t("notifications:markAllReadError"));
     },
   });
+
+  const handleMarkRead = (id: string) => {
+    if (markingReadIdsRef.current.has(id) || markAllInFlightRef.current) {
+      return;
+    }
+    markingReadIdsRef.current.add(id);
+    setMarkingReadIds((prev) => new Set(prev).add(id));
+    markReadMutation.mutate({ id, requestUserId: getActiveUserId() });
+  };
+
+  const handleMarkAllRead = () => {
+    if (!supportsUnreadFilter || markAllInFlightRef.current || (unreadCountQuery.data?.count ?? 0) === 0) {
+      return;
+    }
+    markAllInFlightRef.current = true;
+    setIsMarkAllPending(true);
+    markAllReadMutation.mutate({ requestUserId: getActiveUserId() });
+  };
+
+  const emptyHistoryMessage = effectiveUnreadOnly
+    ? t("notifications:emptyUnreadHistory")
+    : historyChannel === "in_app"
+      ? t("notifications:emptyHistoryInApp")
+      : historyChannel === "web_push"
+        ? t("notifications:emptyHistoryWebPush")
+        : historyChannel === "email"
+          ? t("notifications:emptyHistoryEmail")
+          : t("notifications:emptyHistory");
 
   return (
     <div className="space-y-8">
@@ -253,47 +349,89 @@ export function NotificationsPage() {
 
       {tab === "history" && (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <Select
-                aria-label={t("notifications:filterAll")}
-                value={historyType}
-                onChange={(e) => {
-                  setHistoryType(e.target.value as "" | NotificationType);
-                  setHistoryPage(1);
-                }}
-              >
-                <option value="">{t("notifications:filterAll")}</option>
-                <option value="upcoming_reminder">{t("notifications:filterReminders")}</option>
-                <option value="aired">{t("notifications:filterAired")}</option>
-                <option value="release_changed">{t("notifications:filterChanges")}</option>
-                <option value="test">{t("notifications:filterTest")}</option>
-              </Select>
-              <label
-                htmlFor="notifications-unread-only"
-                className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-muted)]"
-              >
-                <Switch
-                  id="notifications-unread-only"
-                  checked={unreadOnly}
-                  aria-label={t("notifications:unreadOnly")}
-                  onCheckedChange={(checked) => {
-                    setUnreadOnly(checked);
+          <div className="space-y-3">
+            <div
+              role="group"
+              aria-label={t("notifications:channelFilterLabel")}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {HISTORY_CHANNEL_FILTERS.map((channelOption) => {
+                const isSelected = historyChannel === channelOption;
+                const label =
+                  channelOption === "all"
+                    ? t("notifications:channelFilterAll")
+                    : t(`common:channels.${channelOption}`);
+                return (
+                  <Button
+                    key={channelOption}
+                    variant={isSelected ? "default" : "secondary"}
+                    size="sm"
+                    aria-pressed={isSelected}
+                    onClick={() => handleChannelChange(channelOption)}
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <Select
+                  aria-label={t("notifications:filterAll")}
+                  value={historyType}
+                  onChange={(e) => {
+                    setHistoryType(e.target.value as "" | NotificationType);
                     setHistoryPage(1);
                   }}
-                />
-                <span>{t("notifications:unreadOnly")}</span>
-              </label>
+                >
+                  <option value="">{t("notifications:filterAll")}</option>
+                  <option value="upcoming_reminder">{t("notifications:filterReminders")}</option>
+                  <option value="aired">{t("notifications:filterAired")}</option>
+                  <option value="release_changed">{t("notifications:filterChanges")}</option>
+                  <option value="test">{t("notifications:filterTest")}</option>
+                </Select>
+                <label
+                  htmlFor="notifications-unread-only"
+                  className={`flex items-center gap-2 text-xs font-medium text-[var(--text-muted)] ${
+                    supportsUnreadFilter ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+                  }`}
+                >
+                  <Switch
+                    id="notifications-unread-only"
+                    checked={effectiveUnreadOnly}
+                    disabled={!supportsUnreadFilter}
+                    aria-label={t("notifications:unreadOnly")}
+                    aria-describedby={!supportsUnreadFilter ? "notifications-unread-only-hint" : undefined}
+                    onCheckedChange={(checked) => {
+                      if (!supportsUnreadFilter) return;
+                      setUnreadOnly(checked);
+                      setHistoryPage(1);
+                    }}
+                  />
+                  <span>{t("notifications:unreadOnly")}</span>
+                </label>
+              </div>
+              {supportsUnreadFilter && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={(unreadCountQuery.data?.count ?? 0) === 0 || isMarkAllPending}
+                  onClick={handleMarkAllRead}
+                >
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  {historyChannel === "all"
+                    ? t("notifications:markAllInAppRead")
+                    : t("notifications:markAllRead")}
+                </Button>
+              )}
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={(unreadCountQuery.data?.count ?? 0) === 0 || markAllReadMutation.isPending}
-              onClick={() => markAllReadMutation.mutate()}
-            >
-              <Check className="h-4 w-4" />
-              {t("notifications:markAllRead")}
-            </Button>
+
+            {!supportsUnreadFilter && (
+              <p id="notifications-unread-only-hint" className="text-xs text-[var(--text-muted)]">
+                {t("notifications:unreadOnlyInAppHint")}
+              </p>
+            )}
           </div>
 
           {historyQuery.isLoading ? (
@@ -305,46 +443,90 @@ export function NotificationsPage() {
             <ErrorBlock onRetry={() => void historyQuery.refetch()} />
           ) : historyQuery.data && historyQuery.data.items.length > 0 ? (
             <div className="space-y-2.5">
-              {historyQuery.data.items.map((item) => (
-                <Card
-                  key={item.id}
-                  className={`flex items-start justify-between gap-3 p-4 ${
-                    !item.readAt ? "border-violet-500/40" : ""
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={item.type === "aired" ? "success" : "default"}>
-                        {t(`notifications:types.${item.type}`)}
-                      </Badge>
-                      <span className="text-xs text-[var(--text-muted)]">
-                        {formatInstant(item.sentAt, preferences.timeZone, lang)}
-                      </span>
+              {historyQuery.data.items.map((item) => {
+                const isUnread = isUnreadInAppNotification(item);
+                const knownChannel = getKnownChannel(item.channel);
+                const knownStatus = getKnownDeliveryStatus(item.deliveryStatus);
+                const recovery = getDeliveryRecoveryGuidance(item);
+                const channelBadgeVariant =
+                  knownChannel === "web_push" ? "cyan" : knownChannel === "email" ? "default" : "muted";
+                const statusBadgeVariant =
+                  knownStatus === "delivered" ? "success" : knownStatus === "failed" ? "danger" : "warning";
+
+                return (
+                  <Card
+                    key={item.id}
+                    data-testid={`history-item-${item.id}`}
+                    className={`flex flex-wrap items-start justify-between gap-3 p-4 ${
+                      isUnread ? "border-violet-500/40" : ""
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={item.type === "aired" ? "success" : "default"}>
+                          {t(`notifications:types.${item.type}`)}
+                        </Badge>
+                        <Badge variant={channelBadgeVariant}>
+                          {knownChannel
+                            ? t(`common:channels.${knownChannel}`)
+                            : t("notifications:unknownChannel")}
+                        </Badge>
+                        {knownStatus && (
+                          <Badge variant={statusBadgeVariant}>
+                            {t(`notifications:deliveryStatus.${knownStatus}`)}
+                          </Badge>
+                        )}
+                        {isUnread && <Badge variant="default">{t("notifications:unreadBadge")}</Badge>}
+                        <span className="text-xs text-[var(--text-muted)]">
+                          {formatInstant(item.sentAt, preferences.timeZone, lang)}
+                        </span>
+                      </div>
+                      {item.url ? (
+                        <Link
+                          to={item.url}
+                          className="block break-words text-sm font-bold hover:text-violet-700 dark:hover:text-violet-400"
+                        >
+                          {item.title}
+                        </Link>
+                      ) : (
+                        <p className="break-words text-sm font-bold">{item.title}</p>
+                      )}
+                      <p className="break-words text-xs text-[var(--text-muted)]">{item.body}</p>
+                      {recovery && (
+                        <div
+                          role="note"
+                          className={`mt-2 flex flex-wrap items-start justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                            recovery.severity === "danger"
+                              ? "border-red-500/35 bg-red-500/10 text-red-800 dark:text-red-200"
+                              : "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200"
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="break-words">{t(recovery.messageKey)}</span>
+                          </div>
+                          <Link
+                            to={recovery.linkTo}
+                            className="shrink-0 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-sm"
+                          >
+                            {t(recovery.linkLabelKey)}
+                          </Link>
+                        </div>
+                      )}
                     </div>
-                    {item.url ? (
-                      <Link
-                        to={item.url}
-                        className="block text-sm font-bold hover:text-violet-700 dark:hover:text-violet-400"
+                    {isUnread && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={markingReadIds.has(item.id) || isMarkAllPending}
+                        onClick={() => handleMarkRead(item.id)}
                       >
-                        {item.title}
-                      </Link>
-                    ) : (
-                      <p className="text-sm font-bold">{item.title}</p>
+                        {t("notifications:markRead")}
+                      </Button>
                     )}
-                    <p className="text-xs text-[var(--text-muted)]">{item.body}</p>
-                  </div>
-                  {!item.readAt && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={markingReadIds.has(item.id) || markAllReadMutation.isPending}
-                      onClick={() => markReadMutation.mutate(item.id)}
-                    >
-                      {t("notifications:markRead")}
-                    </Button>
-                  )}
-                </Card>
-              ))}
+                  </Card>
+                );
+              })}
               <PaginationControls
                 page={historyQuery.data.page}
                 totalPages={historyQuery.data.totalPages}
@@ -358,9 +540,7 @@ export function NotificationsPage() {
               />
             </div>
           ) : (
-            <EmptyBlock
-              title={unreadOnly ? t("notifications:emptyUnreadHistory") : t("notifications:emptyHistory")}
-            />
+            <EmptyBlock title={emptyHistoryMessage} />
           )}
         </section>
       )}

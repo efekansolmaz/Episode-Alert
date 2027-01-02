@@ -497,7 +497,14 @@ public sealed class ApiIntegrationTests(PostgresFixture postgres) : IClassFixtur
         }
 
         var historyAfterAir = (await client.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?type=aired", Json))!;
-        historyAfterAir.Items.Should().ContainSingle(h => h.Type == NotificationType.Aired && h.Title.Contains("S01E02"));
+        historyAfterAir.Items.Should().Contain(h => h.Channel == NotificationChannel.InApp && h.Type == NotificationType.Aired && h.Title.Contains("S01E02"));
+        historyAfterAir.Items.Should().Contain(h => h.Channel == NotificationChannel.WebPush && h.Type == NotificationType.Aired && h.Title.Contains("S01E02"));
+
+        var inAppAfterAir = (await client.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?type=aired&channel=in_app", Json))!;
+        inAppAfterAir.Items.Should().ContainSingle(h => h.Type == NotificationType.Aired && h.Channel == NotificationChannel.InApp && h.Title.Contains("S01E02"));
+
+        var webPushAfterAir = (await client.GetFromJsonAsync<PagedResult<NotificationHistoryDto>>("/api/notifications/history?type=aired&channel=web_push", Json))!;
+        webPushAfterAir.Items.Should().ContainSingle(h => h.Type == NotificationType.Aired && h.Channel == NotificationChannel.WebPush && h.Title.Contains("S01E02"));
     }
 
     [Fact]
